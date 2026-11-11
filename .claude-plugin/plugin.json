@@ -1,0 +1,7 @@
+{
+  "name": "trading-executor",
+  "version": "0.1.0",
+  "description": "Demo-only MT5 executor for one frozen intraday strategy (London USDJPY zfade). Runs on real prices with virtual or demo-account orders, hard risk limits, a kill switch, and an execution-quality report (realised vs modelled spread and slippage). Refuses any non-demo account.",
+  "author": { "name": "kaif" },
+  "keywords": ["trading", "mt5", "demo", "executor", "fx", "plumbing-test"]
+}

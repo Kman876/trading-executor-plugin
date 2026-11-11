@@ -1,0 +1,6 @@
+graphify-out/
+__pycache__/
+*.pyc
+.trading-executor/
+*.egg-info/
+.venv/

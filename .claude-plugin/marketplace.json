@@ -1,0 +1,14 @@
+{
+  "name": "trading-executor",
+  "metadata": { "description": "Local marketplace for the demo-only trading executor plugin." },
+  "owner": { "name": "kaif" },
+  "plugins": [
+    {
+      "name": "trading-executor",
+      "description": "Demo-only MT5 executor for the frozen London USDJPY strategy, with kill switch and execution-quality report.",
+      "author": { "name": "kaif" },
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
