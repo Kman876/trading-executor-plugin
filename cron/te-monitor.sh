@@ -18,6 +18,7 @@ once() { [ -e "$CRON_DIR/mon-$1-$TODAY" ] && return 0; touch "$CRON_DIR/mon-$1-$
 new_tb() {                                        # offset files end in .off, not .log: the job-log glob below must never pick them up (it chained mon-off-mon-off-... until names hit 255 chars)
   local f="$1" off sz o; [ -f "$f" ] || return 1
   o="$CRON_DIR/mon-off-$(basename "$f").off"; off=$(cat "$o" 2>/dev/null || echo 0); sz=$(stat -c %s "$f")
+  [ -n "$off" ] || off=0; [ -n "$sz" ] || sz=0    # an empty/half-written .off made [ ] abort the Traceback check
   [ "$sz" -lt "$off" ] && off=0                   # truncated or rotated
   echo "$sz" > "$o"; [ "$sz" -gt "$off" ] || return 1
   # te-close.sh stops the runner with SIGINT at 08:10 every day: that Traceback ends in KeyboardInterrupt and is expected, not a break

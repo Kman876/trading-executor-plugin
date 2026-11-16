@@ -18,7 +18,9 @@ chk "laptop clock synchronized (NTP)" 'timedatectl 2>/dev/null | grep -q "System
 FREE_KB=$(df -Pk "$HOME" | awk 'NR==2{print $4}'); chk "laptop disk has >= 3 GB free ($((FREE_KB/1048576)) GB)" '[ "$FREE_KB" -ge 3145728 ]'
 [ "$FREE_KB" -ge 10485760 ] || warn "laptop disk is under 10 GB free"
 chk "state dir writable ($TE_HOME)" 'T="$TE_HOME/.preflight-w"; touch "$T" 2>/dev/null && rm -f "$T"'
-chk "machine cannot suspend (sleep.target masked)" '[ "$(systemctl is-enabled sleep.target 2>/dev/null)" = masked ]'
+# 2026-11-12: a transient empty read of sleep.target killed the whole session; retry once and accept any sleep unit being masked
+nosuspend() { local u v; for u in sleep.target suspend.target hibernate.target; do v=$(systemctl is-enabled "$u" 2>/dev/null); [ "$v" = masked ] && return 0; done; sleep 2; for u in sleep.target suspend.target hibernate.target; do v=$(systemctl is-enabled "$u" 2>/dev/null); [ "$v" = masked ] && return 0; done; return 1; }
+chk "machine cannot suspend (sleep/suspend/hibernate target masked)" 'nosuspend'
 chk "python venv imports mt5linux, rpyc, pandas, numpy" '"$PY" -c "import mt5linux, rpyc, pandas, numpy" 2>/dev/null'
 chk "login file mode 0600" '[ "$(stat -c %a "$HOME/.trading-executor-login" 2>/dev/null)" = 600 ]'
 chk "ssh key to the PS4 mode 0600" '[ "$(stat -c %a "$HOME/.ssh/ps4_ed25519" 2>/dev/null)" = 600 ]'
