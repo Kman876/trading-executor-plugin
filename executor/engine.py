@@ -62,6 +62,10 @@ class Engine:
         self.use_ledger = use_ledger              # replays/tests switch this off; real runs always keep it on
         self._sampled_bar = None
         self._cap_logged = None
+        self._protected_bar = None
+        self._no_risk_logged = False
+        self._risk0 = None                        # the entry's original stop distance and fill time: what _protect measures R against
+        self._entry_t = None
 
     @property
     def cap(self) -> int:
@@ -89,6 +93,45 @@ class Engine:
         else:
             journal.event("would_flatten", why=why)
 
+    def _protect(self, pos, bars) -> None:
+        """Ratchet the broker-side stop: to entry once the trade has seen +be_at_R of favourable excursion, then trail_atr ATR behind the best
+        price after +trail_at_R. Never loosened, once per closed bar (what a mid-bar modify can actually do). Dry runs only log the move.
+
+        shortcut: the original stop distance is held in memory, so a runner restarted mid-trade stops ratcheting
+        (the stop already set at the broker stays). Persist pending if restarts while holding become common."""
+        if bars.empty or self._protected_bar == bars.index[-1]:
+            return
+        if not self._risk0 or self._entry_t is None:
+            if not self._no_risk_logged:
+                self._no_risk_logged = True
+                journal.event("no_stop_management", reason="no in-memory entry risk (runner restarted mid-trade); the broker-side stop stands")
+            return
+        self._protected_bar = bars.index[-1]
+        side, entry, risk = pos["side"], pos["price"], self._risk0
+        seg = bars[bars.index >= self._floor(self._entry_t)]
+        if seg.empty:
+            return
+        best = float(seg.high.max()) if side > 0 else float(seg.low.min())
+        prog = side * (best - entry) / risk
+        sl = float(pos.get("sl") or 0.0)
+        want = sl
+        if self.limits.be_at_R and prog >= self.limits.be_at_R:
+            want = entry
+        if self.limits.trail_at_R and self.limits.trail_atr and prog >= self.limits.trail_at_R and self.sig.atr:
+            want = max(want, best - side * self.limits.trail_atr * self.sig.atr) if side > 0 else min(want, best + self.limits.trail_atr * self.sig.atr)
+        want = max(want, sl) if side > 0 else min(want, sl)          # ratchet only: the stop never gives room back
+        if abs(want - sl) < 1e-9:
+            return
+        if not self.orders:
+            journal.event("would_move_stop", frm=sl, to=want, prog_R=round(prog, 2))
+            return
+        try:
+            self.broker.modify_stop(pos["ticket"], want)
+            journal.event("stop_moved", ticket=pos["ticket"], frm=sl, to=round(want, 5), prog_R=round(prog, 2),
+                          why="breakeven" if abs(want - entry) < 1e-9 else "trail")
+        except Exception as e:                                        # a refused modify must never kill a runner holding a position
+            journal.event("stop_move_failed", error=repr(e)[:200], to=round(want, 5), prog_R=round(prog, 2))
+
     # ------------------------------------------------------------------ one tick of the loop
     def step(self, now: pd.Timestamp) -> str:
         """Call at (or shortly after) every 5-minute boundary. Returns a short status string for logs/tests."""
@@ -109,6 +152,11 @@ class Engine:
             self.flatten("kill_switch")
             self.halted = True
             return "kill_switch"
+        held = self.broker.position() if self.limits.hold_to_exit else None
+        if held is not None:
+            self._protect(held, bars)                         # breakeven and trail keep working outside the session too
+            if now >= force_bar or now < re_:
+                return "holding"                              # no time-based flat: this trade ends on its stop or its target
         if now >= force_bar:
             self.flatten("session_end")
             return "session_end"
@@ -129,7 +177,7 @@ class Engine:
         if pos is not None or bars.empty:
             if pos is not None and self.decider is not None and self._managed_bar != bars.index[-1]:
                 self._managed_bar = bars.index[-1]             # one Opus look per closed bar while in a position
-                if self.decider.manage(bars, self.broker.quote(), now, pos, self._info(re_, cutoff, te)) == "CLOSE":
+                if self.decider.manage(bars, self.broker.quote(), now, pos, self._info(re_, cutoff, te, self.limits)) == "CLOSE":
                     self.flatten("opus_close")
             return "in_position" if pos is not None else "no_bars"
 
@@ -169,7 +217,7 @@ class Engine:
             if (q["ask"] - q["bid"]) / pip > self.limits.max_spread_pips:        # no point paying for an Opus call that the spread gate would refuse
                 journal.event("skip_spread", bar=last, spread_pips=round((q["ask"] - q["bid"]) / pip, 3), max=self.limits.max_spread_pips)
                 return "no_signal"
-            s = self.decider.entry(bars, q, now, self._info(re_, cutoff, te))
+            s = self.decider.entry(bars, q, now, self._info(re_, cutoff, te, self.limits))
             if s is None:
                 return "no_signal"
             self._enter(s, last, now)                           # Opus's call takes a while, so the z-fade latency rule does not apply; _enter checks price drift
@@ -185,8 +233,10 @@ class Engine:
         return "entered"
 
     @staticmethod
-    def _info(re_, cutoff, te) -> dict:
-        return dict(window_open=re_, cutoff=cutoff, flat_at=te - BAR)
+    def _info(re_, cutoff, te, limits: Limits | None = None) -> dict:
+        lim = limits or Limits()
+        return dict(window_open=re_, cutoff=cutoff, flat_at=te - BAR, hold_to_exit=lim.hold_to_exit,
+                    be_at_R=lim.be_at_R, trail_at_R=lim.trail_at_R, trail_atr=lim.trail_atr, min_rr=lim.min_rr)
 
     def _pre_start_signal(self, bars, re_, last):
         """(bar, Signal) for the earliest entry-window bar BEFORE `last` that the frozen signal fired on, or None. Replays a fresh ZFadeLive over the
@@ -251,6 +301,7 @@ class Engine:
             journal.event("skip_spread", bar=signal_bar, side=s.side, spread_pips=round(spread_live, 3), max=self.limits.max_spread_pips)
             return
         if not self.orders:
+            self._risk0, self._entry_t, self._protected_bar = stop_dist, q["time"], None
             journal.event("would_enter", side=s.side, bar=signal_bar, z=s.z, stop_dist=stop_dist, tp_dist=tp_dist, note=getattr(s, "note", None), bid=q["bid"], ask=q["ask"],
                           risk_pips=round(risk_pips, 2), spread_pips=round(spread_live, 3))
             self.trades_today += 1
@@ -284,6 +335,7 @@ class Engine:
                             planned_rr=round(tp_dist / stop_dist, 2) if tp_dist else "n/a (no target)", cost_model_pips=(model + self.intraday.MEASURED_MARKUP_PIPS) if model == model else float("nan"),
                             ref_open_bid=fill["ref_open_bid"], spread_pips_live=spread_live, spread_pips_model=model, slip_pips=slip,
                             latency_s=(fill["time"] - (signal_bar + BAR)).total_seconds(), dry_run=self.dry_flag)
+        self._risk0, self._entry_t, self._protected_bar = stop_dist, fill["time"], None
         journal.event("entered", **{k: v for k, v in self.pending.items() if k != "day"})
 
     def record_exit(self, exit_t, exit_price, reason) -> None:
@@ -299,6 +351,7 @@ class Engine:
         self.realised_pips += pips
         journal.append_fill(p, config.FILLS_OPUS, journal.FILL_FIELDS_OPUS) if self.decider is not None else journal.append_fill(p)
         self.pending = None
+        self._risk0, self._entry_t, self._no_risk_logged = None, None, False
 
     def _excursions(self, p: dict, pip: float) -> None:
         """MFE/MAE in R from closed bid bars between entry and exit (approximate: ignores the spread on shorts)."""

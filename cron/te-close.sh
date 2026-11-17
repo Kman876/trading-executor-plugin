@@ -10,6 +10,12 @@ position() { te status 2>&1 | sed -n 's/^PASS  position: //p'; }
 P="$(position)"
 if [ -z "$P" ]; then
   alert "cannot read the position after the session (bridge down?); a server-side stop is in place but verify by hand"
+elif [ "$P" != none ] && [ "${TE_RR:-}" != legacy ]; then
+  # 2026-11-17: an open position is meant to outlive the session (Limits.for_opus hold_to_exit); the broker-side stop and target end it.
+  # Report it and leave both the position and the runner alone, so breakeven and the trail keep ratcheting.
+  alert "position still open and being HELD past the session by design: $P; broker-side stop and target manage it, runner left running"
+  log "hold-to-exit: nothing closed, runner not stopped"
+  exit 0
 elif [ "$P" != none ]; then
   alert "position still open after the 07:55 flat bar: $P; kill switch raised"
   run te stop

@@ -21,7 +21,7 @@ from . import config, journal
 from .risk import Limits
 from .signal_live import ZFadeLive
 
-MODEL = "claude-fable-5-2"
+MODEL = os.environ.get("TE_MODEL", "claude-fable-5-2")   # cron passes TE_MODEL through; see cron/lib.sh
 TIMEOUT_S = 170                 # an entry made later than this after the bar close would be stale; the runner wakes every 300 s
 MAX_CALLS_PER_DAY = 90          # cost cap: ~48 entry bars + position management
 MAX_DRIFT_PIPS = 3.0            # the engine refuses an entry if price moved this far from the quote Opus decided on
@@ -30,7 +30,7 @@ RETEST_ATR = 0.25               # "retest" = a bar trades to within this many M5
 SHALLOW_PCT = 0.5               # shallow retest: pullback covers at least this fraction of the displacement move
 SHALLOW_MIN_BARS = 2            # need at least this many bars after arm before a shallow retest counts (displacement must extend first)
 LONG_ONLY = True               # user 2026-11-03: both setups are bullish; with no z-fade lock a SELL answer is ignored
-CONFIRM_RR = 1.6                # tp is pushed out to at least this multiple of the stop so the engine's 1.5 R:R floor still passes at the fill
+CONFIRM_RR = 2.5                # tp is pushed out to at least this multiple of the stop so the engine's R:R floor still passes at the fill
 FLAT_ACTIONS, POS_ACTIONS = ("BUY", "SELL", "WAIT"), ("HOLD", "CLOSE")
 
 
@@ -192,10 +192,13 @@ def render_chart(bars: pd.DataFrame, now: pd.Timestamp, pos: dict | None, path: 
 
 def build_prompt(bars: pd.DataFrame, quote: dict, now: pd.Timestamp, pos: dict | None, info: dict, history: list[str], chart: Path | None, pip: float, direction: tuple | None = None) -> str:
     m15, p15 = _resample(bars, "15min"); h1, p1 = _resample(bars, "1h")
+    min_rr = info.get("min_rr") or 1.5
     spread = (quote["ask"] - quote["bid"]) / pip
     head = [f"Now {now:%Y-%m-%d %H:%M} UTC (bar that just closed: {bars.index[-1]:%H:%M}). USDJPY bid {quote['bid']:.3f} ask {quote['ask']:.3f} spread {spread:.1f} pips. "
             f"M5 ATR(14) {atr(bars) / pip:.1f} pips.",
-            f"London entry window opens {info['window_open']:%H:%M} UTC; no NEW entries after {info['cutoff']:%H:%M} UTC; everything is force-flattened at {info['flat_at']:%H:%M} UTC."]
+            f"London entry window opens {info['window_open']:%H:%M} UTC; no NEW entries after {info['cutoff']:%H:%M} UTC; " +
+            (f"a trade that is open then is NOT flattened: it runs until its stop or its target is hit, however many hours or days that takes, so size the target to the pool you actually want, not to a clock."
+             if info.get("hold_to_exit") else f"everything is force-flattened at {info['flat_at']:%H:%M} UTC.")]
     lv = "\n".join(levels(bars, now))
     tables = (f"M5, last 36 closed bars (UTC, open high low close):\n{_table(bars, 36)}\n\nM15, last 32:\n{_table(m15, 32, p15)}\n\n"
               f"H1, last 24:\n{_table(h1, 24, p1)}")
@@ -216,10 +219,13 @@ def build_prompt(bars: pd.DataFrame, quote: dict, now: pd.Timestamp, pos: dict |
                 "that bar counts as the retest and the executor enters on the very next bar, provided that bar neither makes a new extreme beyond it nor closes back through the level. "
                 "A bar that wicks well THROUGH the level (a sweep bar) does not count; it still needs its own retest after it. "
                 "The setup is cancelled if price makes a new extreme beyond the sweep wick first, or retests the level and closes through it. "
-                "So arm only a setup you believe will hold on a retest. "
-                "Aim for a target at least 2R away when the next untouched pool allows it. "
-                "Rails you cannot change: 0.01 lot; one trade per day; stop 5-40 pips away; take-profit at least 1.5x the stop distance, both measured from the fill (the executor pushes your tp out if the retest fill needs it); "
-                "spread at most 2.0 pips; the stop is a real broker-side order. Once in the trade you are not asked again: the stop and tp manage it, so choose them to be right. "
+                "So arm only a setup you believe will hold on a retest. " +
+                (f"Aim for a target at least {CONFIRM_RR}R away: the next untouched pool, not the nearest one. " if info.get("hold_to_exit")
+                 else "Aim for a target at least 2R away when the next untouched pool allows it. ") +
+                f"Rails you cannot change: 0.01 lot; one trade per day; stop 5-40 pips away; take-profit at least {min_rr:g}x the stop distance, both measured from the fill (the executor pushes your tp out if the retest fill needs it); "
+                "spread at most 2.0 pips; the stop is a real broker-side order. Once in the trade you are not asked again: the stop and tp manage it, so choose them to be right. " +
+                (f"The executor then protects the trade by itself: at +{info['be_at_R']:g}R the stop moves to your entry, and after +{info['trail_at_R']:g}R it trails {info['trail_atr']:g} ATR behind the best price, ratchet only. "
+                 "That is why a far target costs you less than it used to; pick the level, not the quick exit. " if info.get("hold_to_exit") and info.get("be_at_R") else "") +
                 "The chart is BID candles: a long's stop and tp trigger on the bid, a SHORT's trigger on the ASK (bid + the spread).\n"
                 'End with exactly one JSON line: {"action":"BUY"|"SELL"|"WAIT","level":<broken or swept level that should hold>,"stop":<price>,"tp":<price>,"mode":"retest"|"breakout","reason":"<one sentence>"}  (all absolute prices; mode defaults to retest; use null for WAIT).')
     if direction is None:

@@ -25,8 +25,8 @@ check("zfade engine: no decider, default limits, mode dry, z-fade signal object 
 decider_file("opus")
 check("file says opus -> opus", config.decider_name() == "opus")
 e = te._engine(LOGIN, orders=False)
-check("opus engine: OpusDecider, Opus limits (5 pip floor, 2.0 spread, 1.5 R:R, 1 trade/day, 0.01 lot), mode opus-dry", isinstance(e.decider, OpusDecider) and e.limits == Limits.for_opus()
-      and e.limits.stop_min_pips == 5.0 and e.limits.min_rr == 1.5 and e.limits.max_trades_per_day == 1 and e.limits.volume == 0.01 and e.mode == "opus-dry")
+check("opus engine: OpusDecider, Opus limits (5 pip floor, 2.0 spread, 2.0 R:R, hold-to-exit, BE 1.0R, trail 3 ATR @2.0R, 1 trade/day, 0.01 lot), mode opus-dry", isinstance(e.decider, OpusDecider) and e.limits == Limits.for_opus()
+      and e.limits.stop_min_pips == 5.0 and e.limits.min_rr == 2.0 and e.limits.hold_to_exit and e.limits.be_at_R == 1.0 and e.limits.trail_at_R == 2.0 and e.limits.trail_atr == 3.0 and e.limits.max_trades_per_day == 1 and e.limits.volume == 0.01 and e.mode == "opus-dry")
 e = te._engine(LOGIN, orders=True)
 check("opus engine with orders: mode opus-orders, ledger key separate from the z-fade 'orders'", e.mode == "opus-orders")
 decider_file("zfade"); os.environ["TE_DECIDER"] = "opus"

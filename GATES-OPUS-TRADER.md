@@ -86,3 +86,9 @@ Scope: Opus 5.5 reads M5/M15/H1 charts plus session levels every closed M5 bar i
   CHECK: $HOME/trading-researcher/.venv/bin/python scripts/te.py opus-replay --asof "2026-10-29 08:15"
   EXPECT: OPUS-REPLAY OK
 
+
+- [x] G15: Exit management (2026-11-17, user order "Need a safe SL and a profitable TP" + "it should hold until either TP, or SL has been hit"): an OPEN position is never flattened by the clock, the broker-side stop ratchets to entry at +1.0R and then trails 3 ATR behind the best price after +2.0R, the net R:R floor is 2.0 with Opus aiming at 2.5R, the ENTRY cutoff (12:00 UTC) is untouched, a refused modify never kills a holding runner, and TE_RR=legacy restores every pre-2026-11-17 behaviour including te-close's kill switch
+  CHECK: $HOME/trading-researcher/.venv/bin/python tests/test_exit_mgmt.py && bash tests/test_cron.sh | tail -1
+  EXPECT: PASS ALL
+  BASIS: 2,633-trade / 38-variant exit sweep over 2016-08..2026-10 (scratchpad rr/{rrtest,sweep,hold,tail}.py): chosen config expR +0.0121 / maxDD -96.3R vs -0.0280 / -144.6R for the old rails; holding WITHOUT the breakeven and trail is the worst variant tested (-0.0121 / -154.8R), so the four changes ship together.
+  HONEST LIMIT: entries in that sweep are the frozen z-fade, not Opus; expR is statistically indistinguishable from zero; 5 of 11 years are negative. It ranks exit schemes, it does not demonstrate an edge.

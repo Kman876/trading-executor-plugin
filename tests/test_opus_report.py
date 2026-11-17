@@ -41,7 +41,7 @@ LONG = "analysis " * 400 + '\n{"action":"WAIT","reason":"trigger: close back abo
 d4 = ot.OpusDecider(ask=lambda p, cwd: LONG, chart=False)
 d4.entry(bars, dict(q), pd.Timestamp("2026-10-28 08:35:05"), info)
 rec = json.loads(config.DECISIONS.read_text().splitlines()[-1])
-check("record carries prompt_sha, model and the rails in force", len(str(rec.get("prompt_sha", ""))) == 12 and rec.get("model") == ot.MODEL and rec.get("rails", {}).get("min_rr") == 1.5 and rec["rails"].get("max_spread_pips") == 2.0, str({k: rec.get(k) for k in ("prompt_sha", "model", "rails")}))
+check("record carries prompt_sha, model and the rails in force", len(str(rec.get("prompt_sha", ""))) == 12 and rec.get("model") == ot.MODEL and rec.get("rails", {}).get("min_rr") == 2.0 and rec["rails"].get("max_spread_pips") == 2.0, str({k: rec.get(k) for k in ("prompt_sha", "model", "rails")}))
 check("record carries the quote the decision was made on", rec.get("bid") == q["bid"] and rec.get("ask") == q["ask"] and rec.get("spread_pips") == 1.4, str({k: rec.get(k) for k in ("bid", "ask", "spread_pips")}))
 check("raw reply is kept whole (the named trigger sits in the analysis, not the last 1500 chars)", len(rec["raw"]) == len(LONG), str(len(rec.get("raw", ""))))
 pf = sorted(config.PROMPTS_DIR.glob("*.txt")) if config.PROMPTS_DIR.exists() else []

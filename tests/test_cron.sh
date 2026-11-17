@@ -54,6 +54,7 @@ export TE_HB_DELAY=0 TE_QUOTES_DELAY=0            # production waits 20 s so pro
 new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null; sleep 0.3
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
+  echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"   # lib.sh falls back to 2026-11-08 without this file, so every session test turned into "expired: nothing to do" after that date
   unset TE_RETRY_GAP_MIN TE_MAX_ATTEMPTS TE_OVERRIDE_AFTER TE_MAX_STARTS TE_MAX_REPAIRS TE_FLAT_POLLS TE_FLAT_SLEEP FAKE_SKIP_DEMO FAKE_POS FAKE_STATUS_RC FAKE_DECISION FAKE_OPUS TE_DRY TE_EXPIRES FAKE_PREFLIGHT_RC TE_PLUGIN TE_TUNNEL_WAIT FAKE_TUNNEL_STUCK FAKE_SSH_LOG FAKE_SSH_SLEEP FAKE_CLAUDE_LOG
   export TE_PREFLIGHT="$T/te-preflight-fake.sh" TE_PY="$T/scripts/te.py" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_FAKE_CRON="$T/fakecron" PATH="$T/bin:$ORIG_PATH"
   : > "$T/fakecron"
@@ -84,7 +85,9 @@ new 9; rc=$(sess); sleep 1
 chk "happy path: status first, then run --orders, state started" '[ "$rc" = 0 ] && [ "$(state)" = started ] && [ "$(calls | head -1)" = status ] && calls | grep -q "^run --orders"'
 
 new 10; mark_started; export FAKE_POS="BUY 0.01" TE_FLAT_POLLS=2 TE_FLAT_SLEEP=0; bash "$CRON/te-close.sh" >/dev/null 2>&1
-chk "close: open position raises the kill switch and alerts" 'calls | grep -q "^stop" && grep -q "position still open" "$TE_HOME/cron/ALERTS.txt"'
+chk "close (hold-to-exit): an open position is reported, NOT closed, and the runner is left running" '! calls | grep -q "^stop" && grep -q "being HELD past the session" "$TE_HOME/cron/ALERTS.txt" && [ ! -e "$TE_HOME/cron/auto-stop" ]'
+new 10b; mark_started; export FAKE_POS="BUY 0.01" TE_FLAT_POLLS=2 TE_FLAT_SLEEP=0 TE_RR=legacy; bash "$CRON/te-close.sh" >/dev/null 2>&1; unset TE_RR
+chk "close (TE_RR=legacy): an open position still raises the kill switch and alerts" 'calls | grep -q "^stop" && grep -q "position still open after" "$TE_HOME/cron/ALERTS.txt"'
 new 11; mark_started; bash "$CRON/te-close.sh" >/dev/null 2>&1
 chk "close: flat position leaves the kill switch alone" '! calls | grep -q "^stop"'
 
@@ -218,14 +221,14 @@ new 34; touch "$TE_HOME/STOP"; echo "position-open x" > "$TE_HOME/cron/auto-stop
 chk "cron-raised STOP but position still open: NOT resumed" '[ "$rc" = 1 ] && ! calls | grep -q "^resume" && [ -e "$TE_HOME/STOP" ]'
 new 35; touch "$TE_HOME/STOP"; rc=$(sess)
 chk "user/manual STOP (no cron marker): never resumed" '[ "$rc" = 1 ] && ! calls | grep -q "^resume" && [ -e "$TE_HOME/STOP" ] && [ "$(state)" = aborted ]'
-new 36; mark_started; export FAKE_POS="BUY 0.01" TE_FLAT_POLLS=1 TE_FLAT_SLEEP=0; bash "$CRON/te-close.sh" >/dev/null 2>&1
-chk "close: position-open STOP writes the auto-resume marker" '[ -s "$TE_HOME/cron/auto-stop" ]'
+new 36; mark_started; export FAKE_POS="BUY 0.01" TE_FLAT_POLLS=1 TE_FLAT_SLEEP=0 TE_RR=legacy; bash "$CRON/te-close.sh" >/dev/null 2>&1; unset TE_RR
+chk "close (TE_RR=legacy): position-open STOP writes the auto-resume marker" '[ -s "$TE_HOME/cron/auto-stop" ]'
 new 37; export FAKE_DECISION="STOP. Do not extend the demo."; echo "position-open x" > "$TE_HOME/cron/auto-stop"; bash "$CRON/te-review.sh" >/dev/null 2>&1
 chk "review STOP is final: it clears the auto-resume marker" '[ ! -e "$TE_HOME/cron/auto-stop" ] && calls | grep -q "^stop"'
 
 new 14; printf 'MAILTO=x\n0 1 * * * echo keep\n' > "$T/fakecron"
 bash "$CRON/install_cron.sh" >/dev/null; bash "$CRON/install_cron.sh" >/dev/null
-chk "install: idempotent, 13 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 13 ] && grep -q "echo keep" "$T/fakecron"'
+chk "install: idempotent, 16 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 16 ] && grep -q "echo keep" "$T/fakecron"'
 chk "install: no te.py or --orders in any crontab line" '! grep -E "te\.py|--orders" "$T/fakecron"'
 bash "$CRON/install_cron.sh" --remove >/dev/null
 chk "install --remove: only te-cron lines go" '! grep -q te-cron "$T/fakecron" && grep -q "echo keep" "$T/fakecron"'
@@ -275,6 +278,9 @@ hnew() { pnew "$1"; export TE_HB_PROBE="$T/hb-probe.sh"; printf 'WA_TO=123456789
 hb() { bash "$CRON/te-heartbeat.sh" >/dev/null 2>&1; }
 hnew 60; hb; hb
 chk "heartbeat: every run appends one timestamped line with the measured layers" '[ "$(wc -l < "$TE_HOME/cron/heartbeat.log")" = 2 ] && grep -qE "^20[0-9-]+ [0-9:]+ hb tsping=3ms tcp22=5ms ssh=1000ms up=4d load=0.2 memavail_mb=2700 mt5=active wolf=0$" "$TE_HOME/cron/heartbeat.log" && [ "$(pushes)" = 0 ] && [ ! -e "$TE_HOME/cron/ALERTS.txt" ]'
+# 2026-11-17: `systemctl is-active` prints "inactive" AND exits 3, so `|| echo unknown` made a 2-line entry whenever te-mt5 was off (Wolf up); tail -1 lost the timestamp -> false assure/monitor alerts
+mkdir -p "$T/fakebin"; printf '#!/bin/bash\necho inactive; exit 3\n' > "$T/fakebin/systemctl"; chmod +x "$T/fakebin/systemctl"
+chk "heartbeat: remote state is ONE line when te-mt5 is inactive (no 'unknown' second line)" '[ "$(PATH="$T/fakebin:$PATH" bash -c "$(sed -n "/^printf .up=%s load/p" "$CRON/te-heartbeat.sh")" | wc -l)" = 1 ] && PATH="$T/fakebin:$PATH" bash -c "$(sed -n "/^printf .up=%s load/p" "$CRON/te-heartbeat.sh")" | grep -q "mt5=inactive wolf="'
 hnew 61; echo fail > "$TE_HOME/hb-mode"; hb; hb
 chk "heartbeat: two failed checks are logged but do not alert yet" '[ "$(grep -c "ssh=FAIL" "$TE_HOME/cron/heartbeat.log")" = 2 ] && [ "$(pushes)" = 0 ] && [ ! -s "$TE_HOME/cron/ALERTS.txt" ]'
 hb

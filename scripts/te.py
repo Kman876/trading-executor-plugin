@@ -50,6 +50,11 @@ def cmd_status(a):
     ok(f"guardrails ({'Opus decides' if opus else 'z-fade'}): {L.max_trades_per_day} trade/day (ledger today: dry {ledger_count(pre + 'dry', today)}, orders {ledger_count(pre + 'orders', today)}), "
        f"skip if spread > {L.max_spread_pips} pips or 1R outside {L.stop_min_pips:g}-{L.stop_max_pips:g} pips, {L.volume} lot, daily loss backstop {L.daily_loss_pips:g} pips; "
        + (f"net R:R floor {L.min_rr}" if opus else "no R:R gate (no profit target, see README)"))
+    if L.hold_to_exit:
+        ok(f"exit management: an open position is NOT flattened at the session end (runs to its stop or target); stop to entry at +{L.be_at_R:g}R, "
+           f"then trails {L.trail_atr:g} ATR behind the best price after +{L.trail_at_R:g}R, ratchet only (TE_RR=legacy reverts)")
+    else:
+        warn("exit management: legacy rails (TE_RR=legacy) - force-flat at the session end, no breakeven, no trail")
     try:
         from executor.broker import Mt5Broker
         b = Mt5Broker(_bridge(login), login.get("symbol", "USDJPY"), _offset(login))
@@ -208,6 +213,7 @@ def cmd_opus_replay(a):
     import pandas as pd
     from executor.opus_trader import OpusDecider, TIMEOUT_S
     from executor.engine import Engine
+    from executor.risk import Limits
     login = config.read_login()
     try:
         b = _readonly_broker(login)
@@ -224,7 +230,7 @@ def cmd_opus_replay(a):
     config.DECISIONS = config.TE_HOME / "opus_replay.jsonl"
     config.ARMED = config.TE_HOME / "opus_replay_armed.json"            # a replay must never arm the live setup
     config.ARMED.unlink(missing_ok=True)
-    sig = OpusDecider(params=None if (config.TE_HOME / "no_direction_lock").exists() else strat["params"]).entry(cut, q, asof, Engine._info(re_, cutoff, te))
+    sig = OpusDecider(params=None if (config.TE_HOME / "no_direction_lock").exists() else strat["params"]).entry(cut, q, asof, Engine._info(re_, cutoff, te, Limits.for_opus()))
     rec = json.loads(config.DECISIONS.read_text().splitlines()[-1])
     if config.ARMED.exists():
         print(f"armed (replay only, not live): {config.ARMED.read_text()}")

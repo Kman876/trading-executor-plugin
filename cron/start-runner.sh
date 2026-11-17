@@ -18,8 +18,15 @@ ST="$(te status 2>&1)"; src=$?
 [ $src -eq 0 ] || refuse "te.py status exit $src (2 bridge unreachable, 3 not an allowed demo account, 1 failed check)"
 printf '%s\n' "$ST" | grep -q '^PASS  demo account verified' || refuse "status did not verify a demo account"
 echo $((N+1)) > "$CRON_DIR/starts-$TODAY"
-# run until 08:30 local, no longer than 400 min (a 02:05 start must still reach the 07:55 flat bar)
-SECS=$(( $(date -d "08:30" +%s) - $(date +%s) )); [ "$SECS" -gt 24000 ] && SECS=24000; [ "$SECS" -gt 60 ] || SECS=60
+# run until 08:30 local, no longer than 400 min (a 02:05 start must still reach the 07:55 flat bar).
+# With the 2026-11-17 hold-to-exit rails a position can outlive the session, and the breakeven/trail need a live runner, so the
+# cap runs to 08:30 TOMORROW instead (te-close still stops the runner at 08:10 whenever the account is flat).
+if [ "${TE_RR:-}" = legacy ]; then
+  SECS=$(( $(date -d "08:30" +%s) - $(date +%s) )); [ "$SECS" -gt 24000 ] && SECS=24000
+else
+  SECS=$(( $(date -d "tomorrow 08:30" +%s) - $(date +%s) )); [ "$SECS" -gt 115200 ] && SECS=115200
+fi
+[ "$SECS" -gt 60 ] || SECS=60
 log "exec: te.py run --orders (timeout ${SECS}s, start #$((N+1)) today)" >> "$CRON_DIR/start-runner.log"
 run setsid nohup flock -n "$CRON_DIR/runner.lock" timeout --signal=INT "${SECS}s" "$PY" "$TE_PY" run --orders >>"$CRON_DIR/run-$TODAY.log" 2>&1 8>&- 9>&- &
 sleep 5

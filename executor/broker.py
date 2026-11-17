@@ -213,6 +213,15 @@ class Mt5Broker:
         return dict(price=pos["price"] if pos else out["price"], time=pos["time"] if pos else q["time"], ticket=pos["ticket"] if pos else out["ticket"],
                     bid=q["bid"], ask=q["ask"], ref_open_bid=ref)
 
+    def modify_stop(self, ticket, sl: float) -> None:
+        """Move the broker-side stop of an open position. The target is sent back unchanged (an SLTP request with no tp clears it)."""
+        pos = self.position()
+        digits = self.mt5.symbol_info(self.symbol).digits
+        req = dict(action=self.mt5.TRADE_ACTION_SLTP, symbol=self.symbol, position=ticket, sl=round(sl, digits), magic=MAGIC)
+        if pos and pos.get("tp"):
+            req["tp"] = round(pos["tp"], digits)
+        self._send(req)
+
     def _require_stop(self, ticket) -> None:
         """Guardrail: a position without a broker-side stop is closed at once and the run stops (the stop must not depend on this process)."""
         ps = self.mt5.positions_get(ticket=ticket) or ()
@@ -272,6 +281,9 @@ class DryBroker(Mt5Broker):
         self.v = dict(side=side, price=price, stop=price - side * stop_dist, tp=price + side * tp_dist if tp_dist else None, time=q["time"], bar=q["time"].floor("5min"))
         self.vexit = None
         return dict(price=price, time=q["time"], ticket=1, bid=q["bid"], ask=q["ask"], ref_open_bid=self._forming_open())
+
+    def modify_stop(self, ticket, sl: float) -> None:
+        self.v["stop"] = sl
 
     def close(self, ticket):
         q = self.quote()

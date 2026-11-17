@@ -96,8 +96,11 @@ check("before the window opens Opus is not asked", st == "before_window" and d.e
 reset(); config.STOP_FILE.write_text("x"); b = FakeBroker(); d = Scripted(sig(1)); e = eng(b, d); st = e.step(NOW)
 check("kill switch: no Opus call, no order", st == "kill_switch" and d.entries == 0 and not b.opens, st)
 reset(); b = FakeBroker(end=pd.Timestamp("2026-10-28 12:55") - BAR); b.pos = dict(ticket=5, side=1, price=157.8, time=NOW, sl=157.6, tp=158.1)
+d = Scripted(sig(1), manage="HOLD"); e = eng(b, d, hold_to_exit=False); st = e.step(pd.Timestamp("2026-10-28 12:55:05"))
+check("legacy rails (TE_RR=legacy): the force-flat bar closes the position even if Opus would HOLD, without asking", st == "session_end" and b.closes == [5] and d.manages == 0, st)
+reset(); b = FakeBroker(end=pd.Timestamp("2026-10-28 12:55") - BAR); b.pos = dict(ticket=5, side=1, price=157.8, time=NOW, sl=157.6, tp=158.1)
 d = Scripted(sig(1), manage="HOLD"); e = eng(b, d); st = e.step(pd.Timestamp("2026-10-28 12:55:05"))
-check("force-flat bar closes the position even if Opus would HOLD, without asking", st == "session_end" and b.closes == [5] and d.manages == 0, st)
+check("hold-to-exit: the force-flat bar does NOT close the position; the broker-side stop and tp end it", st == "holding" and b.closes == [] and d.manages == 0, st)
 
 # --- 5. in a position: one look per closed bar, CLOSE flattens, HOLD does not
 reset(); b = FakeBroker(); b.pos = dict(ticket=5, side=1, price=157.8, time=NOW, sl=157.6, tp=158.1); d = Scripted(sig(1), manage="HOLD"); e = eng(b, d)
@@ -140,6 +143,11 @@ check("exit writes fills-opus.csv (R, planned_rr, note) and leaves fills.csv alo
 # --- 8. the real 2026-10-28 08:40 BUY (blind replay): bid 157.757 / ask 157.771, stop 157.648, tp 157.990 must pass every rail; a fill 1.5 pips worse must not
 reset(); b = FakeBroker(price=157.757); d = Scripted(sig(1, stop=157.648, tp=157.990, ref=157.771)); e = eng(b, d); st = e.step(NOW)
 o = b.opens[0] if b.opens else {}
-check("10-28 replay BUY passes the rails: 12.3-pip stop, R:R 1.78 measured from the fill", st == "entered" and abs(o["stop_dist"] - 0.123) < 1e-9 and abs(o["tp_dist"] - 0.219) < 1e-9 and abs(events("entered")[0]["planned_rr"] - 1.78) < 0.01, str(o))
-refused("same BUY but the ask slipped to 157.786 (R:R 1.48) -> skip_rr, the day's slot is kept", sig(1, stop=157.648, tp=157.990, ref=157.771), "skip_rr", price=157.772)
+check("10-28 replay BUY at its original R:R 1.78 is now REFUSED by the 2.0 floor (OpusDecider pushes tp to CONFIRM_RR before the engine sees it)",
+      not b.opens and len(events("skip_rr")) == 1 and abs(events("skip_rr")[0]["rr"] - 1.78) < 0.01, str(events("skip_rr")))
+reset(); b = FakeBroker(price=157.757); d = Scripted(sig(1, stop=157.648, tp=158.0785, ref=157.771)); e = eng(b, d); st = e.step(NOW)
+o = b.opens[0] if b.opens else {}
+check("the same 10-28 BUY with a 2.5R target passes: 12.3-pip stop, R:R 2.5 measured from the fill",
+      st == "entered" and abs(o["stop_dist"] - 0.123) < 1e-9 and abs(events("entered")[0]["planned_rr"] - 2.5) < 0.01, str(o))
+refused("same BUY but the ask slipped to 157.792 (R:R 1.99) -> skip_rr, the day's slot is kept", sig(1, stop=157.648, tp=158.0785, ref=157.771), "skip_rr", price=157.778)
 done()

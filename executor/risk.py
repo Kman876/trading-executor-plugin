@@ -30,16 +30,29 @@ class Limits:
     max_rejects: int = 3            # definitive order rejections per day before the engine stops trying (no hammering the server)
     min_rr: float = 0.0             # Opus mode: net R:R floor ((tp - spread) / (stop + spread)); 0 = off (the frozen z-fade has no target)
     allow_late_start: bool = False  # G13: a runner whose day began after the first eligible signal bar never enters; only a human flag turns this on
+    hold_to_exit: bool = False      # an OPEN position outlives the session flat and ends only on its stop or its target (the entry cutoff is untouched)
+    be_at_R: float = 0.0            # move the stop to entry once the trade has seen this much favourable excursion in R; 0 = off
+    trail_at_R: float = 0.0         # start trailing after this much favourable excursion in R; 0 = off
+    trail_atr: float = 0.0          # trail this many ATR behind the best price, ratchet only
 
     @staticmethod
     def for_opus() -> "Limits":
         """Rails for the discretionary trader: same lot, 1 trade/day and kill switch; a tighter stop floor (sweep entries have tight stops), a little
-        more spread room, a 1.5 net R:R floor, and no late-start guard (that guard belongs to the fixed signal bar)."""
-        return Limits(stop_min_pips=5.0, max_spread_pips=2.0, min_rr=1.5, allow_late_start=True)
+        more spread room, and no late-start guard (that guard belongs to the fixed signal bar).
+
+        Exit management (2026-11-17, 2633-trade sweep over 2016-08..2026-10 in the researcher's cache): a 2.0 R:R floor, no time-based flat for an
+        open position, breakeven at +1.0R and a 3-ATR ratchet trail after +2.0R. The four go together: holding past the session WITHOUT the
+        breakeven and the trail was the worst variant tested (expR -0.0121, maxDD -154.8R vs +0.0121 / -96.3R with them).
+        TE_RR=legacy restores the pre-2026-11-17 rails (1.5 floor, flat at the session end, no stop management)."""
+        if os.environ.get("TE_RR", "").lower() == "legacy":
+            return Limits(stop_min_pips=5.0, max_spread_pips=2.0, min_rr=1.5, allow_late_start=True)
+        return Limits(stop_min_pips=5.0, max_spread_pips=2.0, min_rr=2.0, allow_late_start=True,
+                      hold_to_exit=True, be_at_R=1.0, trail_at_R=2.0, trail_atr=3.0)
 
     def unrestricted(self) -> "Limits":
         """For parity/replay tests only: the guardrails off, so the engine can be compared with the raw backtest."""
-        return replace(self, max_trades_per_day=99, max_spread_pips=float("inf"), stop_min_pips=0.0, stop_max_pips=float("inf"), allow_late_start=True)
+        return replace(self, max_trades_per_day=99, max_spread_pips=float("inf"), stop_min_pips=0.0, stop_max_pips=float("inf"), allow_late_start=True,
+                       hold_to_exit=False, be_at_R=0.0, trail_at_R=0.0, trail_atr=0.0)
 
 
 def _ledger() -> dict:
