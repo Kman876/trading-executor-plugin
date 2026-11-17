@@ -10,8 +10,11 @@ def test_flags_and_report():
         json.dumps({"ts": "2026-11-03T08:05:03Z", "kind": "step", "status": "x"}) + "\n" +
         json.dumps({"ts": "2026-11-03T08:11:20Z", "kind": "step", "status": "x"}) + "\n" +   # 80 s after its bar
         json.dumps({"ts": "2026-11-03T08:15:03Z", "kind": "error", "error": "RuntimeError('boom')"}) + "\n")
+    (pathlib.Path(d) / "opus_decisions.jsonl").write_text(json.dumps({"bar": "2026-11-16 09:00:00", "kind": "entry", "action": "WAIT", "error": "RuntimeError(\"claude exit 1: You've hit your 5-hour limit\")"}) + "\n")
+    box.opus.off = 0
     box.tick()
     flags = (pathlib.Path(d) / "blackbox/FLAGS-2099-01-01.txt").read_text()
+    assert "opus_error: Opus call failed on bar 2026-11-16 09:00:00" in flags and "5-hour limit" in flags
     assert "slowstep" in flags and "runner_error: RuntimeError('boom')" in flags
     assert box.consec("k", True) is False and box.consec("k", True) is True and box.consec("k", False) is False
     bb.report("2099-01-01")

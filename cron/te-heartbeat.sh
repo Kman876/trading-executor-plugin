@@ -18,7 +18,7 @@ HOST="${PS4_HOST:-REDACTED_TAILNET_IP}"
 remote_info() (
   DRY_RUN=0; . "$WOLF/lib.sh"
   P <<'REMOTE'
-printf 'up=%s load=%s memavail_mb=%s mt5=%s wolf=%s\n' "$(uptime -p | sed 's/^up //; s/ //g')" "$(cut -d' ' -f1 /proc/loadavg)" "$(awk '/MemAvailable/{printf "%d",$2/1024}' /proc/meminfo)" "$(systemctl --user is-active te-mt5 2>/dev/null || echo unknown)" "$(docker ps --format '{{.Names}}' 2>/dev/null | grep -cE '^(wolf|tvbox|Wolf|sysbox)')"
+printf 'up=%s load=%s memavail_mb=%s mt5=%s wolf=%s\n' "$(uptime -p | sed 's/^up //; s/ //g')" "$(cut -d' ' -f1 /proc/loadavg)" "$(awk '/MemAvailable/{printf "%d",$2/1024}' /proc/meminfo)" "$(s=$(systemctl --user is-active te-mt5 2>/dev/null); echo "${s:-unknown}")" "$(docker ps --format '{{.Names}}' 2>/dev/null | grep -cE '^(wolf|tvbox|Wolf|sysbox)')"
 REMOTE
 )
 

@@ -177,6 +177,8 @@ class Box:
             except ValueError:
                 continue
             self.write(kind="opus", bar=o.get("bar"), what=o.get("kind"), action=o.get("action"), reason=str(o.get("reason", ""))[:160])
+            if o.get("error"):        # 2026-11-16: 15 of 48 Opus calls died on "5-hour limit" and were logged as plain WAIT; nothing flagged it
+                self.flag("opus_error", f"Opus call failed on bar {o.get('bar')} (decision defaulted to {o.get('action')}): {str(o['error'])[:160]}")
         chunk = self.runlog.new()
         if chunk.count("Traceback") > chunk.count("KeyboardInterrupt"):
             self.flag("traceback", "run log: " + chunk.strip().splitlines()[-1][:200])
