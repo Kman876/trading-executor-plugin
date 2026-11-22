@@ -33,6 +33,8 @@ job() { echo "$1 /bin/bash $DIR/$2 >>$CRON_DIR/cron.log 2>&1 $TAG"; }
   job "30-59/5 1 * * 1-5" te-assure.sh      # independent end-to-end assurance board (read-only, no Opus): 01:30 through the London window
   job "*/5 2-7 * * 1-5"   te-assure.sh
   job "0-25/5 8 * * 1-5"  te-assure.sh
+  job "40 8 * * 1-5"     te-improve.sh     # unattended self-improver: blackbox analysis, research, <=1 gated change, deploy Mon-Thu (Fri analyze only)
+  job "30 9 * * 5"      te-weekly.sh      # Friday WhatsApp report to the user: W/L + areas of improvement
   job "0 9 $(date -d "$REVIEW" +%-d) $(date -d "$REVIEW" +%-m) *" te-review.sh
 } | crontab -
 echo "installed (expires $UNTIL, review $REVIEW). te-cron entries:"; crontab -l | grep "$TAG"
