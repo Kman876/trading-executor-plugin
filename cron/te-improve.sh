@@ -8,7 +8,9 @@ exec 9>"$CRON_DIR/improve.lock"; flock -n 9 || exit 0
 IMP="$TE_HOME/improve"; mkdir -p "$IMP"; DAY="${TE_DAY:-$TODAY}"
 exec >>"$IMP/$DAY.log" 2>&1
 expired && { log "expired"; exit 0; }
-[ -n "$(runner_pids)" ] && { log "runner still running, skip"; exit 0; }
+[ -f "$IMP/$DAY.done" ] && exit 0                       # hourly 08:40-16:40: first run after the runner exits does the work
+if [ -n "$(runner_pids)" ]; then [ "$(date +%H)" -ge 16 ] && { echo "$DAY improver: runner still alive at 16:40, analysis skipped" >> "$IMP/incidents.md"; touch "$IMP/$DAY.done"; }; exit 0; fi
+touch "$IMP/$DAY.done"
 DEPLOY="${TE_DEPLOY:-$([ "$(date +%u)" = 5 ] && echo 0 || echo 1)}"
 cd "$PLUG" || exit 1
 inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
