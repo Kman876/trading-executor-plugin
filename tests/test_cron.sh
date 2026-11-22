@@ -228,7 +228,7 @@ chk "review STOP is final: it clears the auto-resume marker" '[ ! -e "$TE_HOME/c
 
 new 14; printf 'MAILTO=x\n0 1 * * * echo keep\n' > "$T/fakecron"
 bash "$CRON/install_cron.sh" >/dev/null; bash "$CRON/install_cron.sh" >/dev/null
-chk "install: idempotent, 16 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 16 ] && grep -q "echo keep" "$T/fakecron"'
+chk "install: idempotent, 18 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure, improver, weekly report), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 18 ] && grep -q "echo keep" "$T/fakecron"'
 chk "install: no te.py or --orders in any crontab line" '! grep -E "te\.py|--orders" "$T/fakecron"'
 bash "$CRON/install_cron.sh" --remove >/dev/null
 chk "install --remove: only te-cron lines go" '! grep -q te-cron "$T/fakecron" && grep -q "echo keep" "$T/fakecron"'
