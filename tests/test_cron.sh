@@ -492,4 +492,11 @@ mnew 127; bash "$CRON/install_cron.sh" >/dev/null
 chk "install: monitor every 10 min Mon-Fri 2-16h, never te.py or --orders" 'grep -q "^\*/10 2-16 \* \* 1-5 .*te-monitor.sh" "$T/fakecron" && ! grep -E "te-monitor.*(te\.py|--orders)" "$T/fakecron"'
 unset TE_HM TE_MON_DELAY TE_MON_SYSTEMCTL TE_MON_MIN_KB TE_MON_MIN_ENTRIES FAKE_CRON_ACTIVE TE_QUOTES_UNTIL TE_DRY
 
+# 2026-11-23: the black box's background launcher kept session.lock open until 08:30, so every watchdog retry said "another te-session is running"
+new 128; export FAKE_PREFLIGHT_RC=1; mkdir -p "$TE_HOME/blackbox"
+printf '#!/bin/bash\ncase "$1" in *blackbox.py) sleep 6 ;; *) exec %q "$@" ;; esac\n' "${PY:-$HOME/trading-researcher/.venv/bin/python}" > "$T/bin/fakepy"; chmod +x "$T/bin/fakepy"
+rc=$(PY="$T/bin/fakepy" sess)
+chk "session: a failed attempt frees session.lock even while the black box keeps running (retries can run)" '[ "$rc" = 1 ] && [ "$(state)" = retry ] && pgrep -f "fakepy .*blackbox.py" >/dev/null && flock -n "$TE_HOME/cron/session.lock" true'
+pkill -f "$T/bin/fakepy" 2>/dev/null; unset FAKE_PREFLIGHT_RC
+
 [ $FAILS = 0 ] && echo "PASS ALL" || { echo "$FAILS FAILED"; exit 1; }

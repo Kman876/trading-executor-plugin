@@ -12,7 +12,8 @@ abort() { alert "session NOT started (final): $*"; echo aborted > "$STATE"; exit
 retry() { alert "session NOT started (attempt $ATT, will retry): $*"; echo retry > "$STATE"; exit 1; }
 expired && { log "expired ($EXPIRES), nothing to do"; exit 0; }
 # black box: read-only recorder for the whole morning, up before MT5 so a bridge that never starts is on record (flock: one per day, retries are no-ops)
-[ "${TE_DRY:-0}" = 1 ] || setsid nohup flock -n "$CRON_DIR/blackbox.lock" "$PY" "$PLUG/scripts/blackbox.py" watch >>"$TE_HOME/blackbox/watch-$TODAY.log" 2>&1 8>&- 9>&- &
+# if/fi, not `[ ] || cmd &`: that backgrounds the whole list in a bash subshell which keeps fd 9 (session.lock) open until 08:30, so every watchdog retry was refused (2026-11-12, 2026-11-23)
+if [ "${TE_DRY:-0}" != 1 ]; then setsid nohup flock -n "$CRON_DIR/blackbox.lock" "$PY" "$PLUG/scripts/blackbox.py" watch >>"$TE_HOME/blackbox/watch-$TODAY.log" 2>&1 8>&- 9>&- & fi
 [ -n "$(runner_pids)" ] && { log "runner already running, leaving it"; echo started > "$STATE"; exit 0; }
 ATT=$(( $(cat "$CRON_DIR/attempts-$TODAY" 2>/dev/null || echo 0) + 1 )); echo "$ATT" > "$CRON_DIR/attempts-$TODAY"
 log "== te-session attempt $ATT (dry=${TE_DRY:-0})"
