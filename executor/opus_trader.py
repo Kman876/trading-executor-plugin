@@ -28,7 +28,8 @@ MAX_DRIFT_PIPS = 3.0            # the engine refuses an entry if price moved thi
 RETEST_BARS = 12                # an armed setup expires if price has not retested the level within this many closed bars
 RETEST_ATR = 0.25               # "retest" = a bar trades to within this many M5 ATR of the level (backtest RC-T25)
 SHALLOW_PCT = 0.5               # shallow retest: pullback covers at least this fraction of the displacement move
-SHALLOW_MIN_BARS = 2            # need at least this many bars after arm before a shallow retest counts (displacement must extend first)
+CHASE_ATR = 2.0                 # cancel a confirmed retest if the fill is more than this many arm-time M5 ATR past the level (fills: winners <= 0.93, chases 11-19/11-24 ~3)
+SHALLOW_MIN_BARS = 2           # need at least this many bars after arm before a shallow retest counts (displacement must extend first)
 LONG_ONLY = True               # user 2026-11-03: both setups are bullish; with no z-fade lock a SELL answer is ignored
 CONFIRM_RR = 2.5                # tp is pushed out to at least this multiple of the stop so the engine's R:R floor still passes at the fill
 FLAT_ACTIONS, POS_ACTIONS = ("BUY", "SELL", "WAIT"), ("HOLD", "CLOSE")
@@ -467,6 +468,10 @@ class OpusDecider:
         risk = abs(ref - stop)
         if risk <= 0 or (side > 0) != (ref > stop):
             _log({**rec, "action": "RETEST-CANCEL", "reason": why + "; price is already through the stop"})
+            return None
+        atr_arm = armed["tol"] / RETEST_ATR
+        if (ref - armed["level"]) * side > CHASE_ATR * atr_arm:     # 2026-11-24: a fill 3.3 ATR past the level tripled the risk and was a chase, not a retest
+            _log({**rec, "action": "RETEST-CANCEL", "reason": why + f"; fill {ref:.3f} is more than {CHASE_ATR:g} ATR past {armed['level']:.3f} (chase)"})
             return None
         tp = max(armed["tp"], ref + CONFIRM_RR * risk) if side > 0 else min(armed["tp"], ref - CONFIRM_RR * risk)
         _log({**rec, "action": "RETEST-ENTER", "stop": stop, "tp": tp, "ref": ref})

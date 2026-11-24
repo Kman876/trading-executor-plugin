@@ -103,14 +103,19 @@ a = json.loads(config.ARMED.read_text())
 check("Opus BUY on the reclaim bar does NOT trade: returns no signal, arms the setup with level, stop, tp and the sweep extreme", out is None and a["level"] == 157.80 and a["side"] == 1 and a["ext"] == 157.77 and len(calls) == 1, str(a))
 out = d.entry(rows([UP]), Q(), NOW, INFO)
 check("armed and waiting: Opus is NOT asked again and no signal", out is None and len(calls) == 1)
-out = d.entry(rows([UP, HOLD_BAR]), Q(157.852), NOW + BAR, INFO)
+out = d.entry(rows([UP, HOLD_BAR]), Q(157.842), NOW + BAR, INFO)
 last = json.loads(config.DECISIONS.read_text().splitlines()[-1])
 check("confirmed retest: signal with Opus's stop, tp >= CONFIRM_RR from the fill, still no new Opus call, setup disarmed, RETEST-ENTER logged",
-      out is not None and out.side == 1 and out.stop_price == 157.75 and (out.tp_price - 157.852) >= ot.CONFIRM_RR * (157.852 - 157.75) - 1e-9 and len(calls) == 1
+      out is not None and out.side == 1 and out.stop_price == 157.75 and (out.tp_price - 157.842) >= ot.CONFIRM_RR * (157.842 - 157.75) - 1e-9 and len(calls) == 1
       and not config.ARMED.exists() and last["action"] == "RETEST-ENTER", f"{out} {last}")
 reset(); d = ot.OpusDecider(ask=ask(BUY.replace("158.1", "157.95")), chart=False)
-d.entry(rows([]), Q(), S_TS + BAR, INFO); out = d.entry(rows([UP, HOLD_BAR]), Q(157.852), NOW + BAR, INFO)
-check("a tp too close for the fill is pushed out to CONFIRM_RR so the engine's R:R floor still passes", out is not None and abs((out.tp_price - 157.852) / (157.852 - out.stop_price) - ot.CONFIRM_RR) < 1e-6, str(out))
+d.entry(rows([]), Q(), S_TS + BAR, INFO); out = d.entry(rows([UP, HOLD_BAR]), Q(157.842), NOW + BAR, INFO)
+check("a tp too close for the fill is pushed out to CONFIRM_RR so the engine's R:R floor still passes", out is not None and abs((out.tp_price - 157.842) / (157.842 - out.stop_price) - ot.CONFIRM_RR) < 1e-6, str(out))
+reset(); d = ot.OpusDecider(ask=ask(BUY), chart=False)
+d.entry(rows([]), Q(), S_TS + BAR, INFO); lim = 157.80 + ot.CHASE_ATR * json.loads(config.ARMED.read_text())["tol"] / ot.RETEST_ATR
+out = d.entry(rows([UP, HOLD_BAR]), Q(round(lim + 0.002, 3)), NOW + BAR, INFO)
+check("chase guard (2026-11-24): a confirmed retest whose fill is more than CHASE_ATR past the level is cancelled, not entered",
+      out is None and not config.ARMED.exists() and "chase" in json.loads(config.DECISIONS.read_text().splitlines()[-1])["reason"])
 reset(); d = ot.OpusDecider(ask=ask(BUY), chart=False)
 d.entry(rows([]), Q(), S_TS + BAR, INFO); out = d.entry(rows([UP, (157.81, 157.82, 157.79, 157.795)]), Q(), NOW + BAR, INFO)
 check("failed retest: cancelled and logged, no signal, and Opus may be asked again on the next bar", out is None and not config.ARMED.exists()
