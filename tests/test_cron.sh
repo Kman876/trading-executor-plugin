@@ -499,4 +499,9 @@ rc=$(PY="$T/bin/fakepy" sess)
 chk "session: a failed attempt frees session.lock even while the black box keeps running (retries can run)" '[ "$rc" = 1 ] && [ "$(state)" = retry ] && pgrep -f "fakepy .*blackbox.py" >/dev/null && flock -n "$TE_HOME/cron/session.lock" true'
 pkill -f "$T/bin/fakepy" 2>/dev/null; unset FAKE_PREFLIGHT_RC
 
+# 2026-11-27: the home ISP went down, the PS4 could not reach the broker and the whole session was lost. te-wan.sh picks the working path.
+new 129
+chk "wan: the router having internet means no override and no change to the PS4" '[ "$(TE_WAN_ROUTER_OK=1 TE_WAN_APPLY=0 bash "$CRON/te-wan.sh" 2>&1 | tail -1)" = WAN_ROUTER ]'
+chk "wan: a dead router decides to fail over to the laptop tether" '[ "$(TE_WAN_ROUTER_OK=0 TE_WAN_APPLY=0 bash "$CRON/te-wan.sh" 2>&1 | tail -1)" = WAN_TETHER ]'
+
 [ $FAILS = 0 ] && echo "PASS ALL" || { echo "$FAILS FAILED"; exit 1; }

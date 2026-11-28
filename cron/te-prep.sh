@@ -13,6 +13,11 @@ if [ "${TE_SKIP_PS4:-0}" != 1 ]; then
   W="$(wolf_state)"; rc=$?
   case $rc in
     2) fail "PS4 unreachable over ssh (heartbeat.log shows which layer)" ;;
+  esac
+  # MT5 needs the broker, not just the PS4: pick the working path to the internet (router, or the laptop tether) before starting it
+  WAN="$(bash "${TE_WAN:-$PLUG/cron/te-wan.sh}" 2>&1 | tail -1)"; log "wan: $WAN"
+  case "$WAN" in WAN_ROUTER|WAN_TETHER) ;; *) fail "PS4 has no route to the internet, so MT5 cannot reach the broker: $WAN" ;; esac
+  case $rc in
     0) log "Wolf is up ($W): wolf-down (also starts te-mt5)"; run bash "$WOLF/wolf-down.sh" || fail "wolf-down failed" ;;
     *) log "Wolf is down; making sure te-mt5 is up"
        M="$(DRY_RUN=0; . "$WOLF/lib.sh"; if [ "${TE_DRY:-0}" = 1 ]; then echo MT5_DRY; else mt5_start; fi)"
