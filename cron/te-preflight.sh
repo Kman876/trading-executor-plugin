@@ -66,7 +66,8 @@ REMOTE
     [ "$(g sddm)" = active ] && pass "desktop (sddm) is back on the TV" || warn "sddm is '$(g sddm)' (TV not on the desktop)"
     chk "te-mt5 unit active (running)" '[ "$(g ActiveState)/$(g SubState)" = active/running ]'
     [ "$(g NRestarts)" = 0 ] && pass "te-mt5 has not restarted since it started" || warn "te-mt5 restarted $(g NRestarts) time(s): something killed it (RAM?)"
-    MB=$(( $(g MemoryCurrent) / 1048576 )); [ "$MB" -lt 1400 ] && pass "te-mt5 memory ${MB} MB (cap 1500)" || warn "te-mt5 memory ${MB} MB, close to the 1500 MB cap"
+    MC="$(g MemoryCurrent)"; case "$MC" in ""|*[!0-9]*) MC=0 ;; esac   # systemd prints "[not set]" while te-mt5 is dead
+    MB=$(( MC / 1048576 )); [ "$MB" -lt 1400 ] && pass "te-mt5 memory ${MB} MB (cap 1500)" || warn "te-mt5 memory ${MB} MB, close to the 1500 MB cap"
     chk "Xvfb, terminal64.exe, rpyc server and wineserver are all running" '[ "$(g xvfb)" -ge 1 ] && [ "$(g terminal)" -ge 1 ] && [ "$(g rpyc)" -ge 1 ] && [ "$(g wineserver)" -ge 1 ]'
     chk "bridge listens on the PS4's 127.0.0.1:18812 only (never 0.0.0.0, it has no auth)" '[ "$(g listen_local)" -ge 1 ] && [ "$(g listen_any)" = 0 ]'
     chk "MT5 common.ini has [Experts] Enabled=1 and AllowLiveTrading=1 (Algo Trading on)" '[ "$(g experts)" = 2 ]'
