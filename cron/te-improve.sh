@@ -21,8 +21,15 @@ git checkout -q -B "$BR"
 P="$(sed -e "s|{{DAY}}|$DAY|g" -e "s|{{DEPLOY}}|$DEPLOY|g" -e "s|{{IMP}}|$IMP|g" -e "s|{{BRANCH}}|$BR|g" cron/improve-prompt.md)"
 log "== improver $DAY deploy=$DEPLOY base=${BASE:0:12}"
 timeout 5400 "$CLAUDE_BIN" -p "$P" --model "${TE_IMPROVE_MODEL:-claude-opus-5-5}" --permission-mode acceptEdits \
-  --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null; log "claude rc=$?"
+  --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null; RC=$?; log "claude rc=$RC"
 back() { git checkout -q -f main; inc "$1"; exit 0; }
+if [ "$RC" != 0 ]; then                                 # a crashed or timed-out agent must not burn the day: retry at the next hourly slot, 3 tries max
+  git checkout -q -f main 2>/dev/null
+  A="$IMP/$DAY.attempts"; N=$(cat "$A" 2>/dev/null || echo 1)
+  if [ "$N" -lt 3 ]; then echo $((N+1)) > "$A"; rm -f "$IMP/$DAY.done"; inc "claude rc=$RC (attempt $N), retrying at the next hourly slot"
+  else inc "claude rc=$RC (attempt $N), giving up today"; fi
+  exit 0
+fi
 [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || back "agent left branch $BR; discarded"
 git add -A >/dev/null; git diff --cached --quiet || git commit -qm "auto/$DAY: uncommitted agent edits"
 CH="$(git diff --name-only "$BASE"..HEAD)"
