@@ -33,6 +33,7 @@ echo "CHANGE: none" > "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 3 ] && echo "RESEARCH: none, see https://example.com" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 4 ] && echo "RESEARCH: nothing relevant found today, last tried https://www.babypips.com/x" >> "$IMP/$TE_DAY.verdict"
 [ -n "${FAKE_RESULT:-}" ] && echo "RESULT: $FAKE_RESULT" >> "$IMP/$TE_DAY.verdict"
+[ "${FAKE_EDIT:-0}" = 1 ] && echo "# agent tweak $TE_DAY" >> "$TE_PLUGIN/executor/tweak.py"   # a real repo change so the deploy decision is reached
 case "${FAKE_JSONL:-1}" in
   1) printf '{"day":"%s","traded":true,"result_r":-0.005,"exit_reason":"stop","mfe_r":1.53,"mae_r":-0.1,"decision_quality":"correct","hypothesis":"breakeven at +1R gives back runners","hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null}\n' "$TE_DAY" >> "$IMP/learning-data.jsonl" ;;
   2) printf '{"day":"%s","traded":true}\n' "$TE_DAY" >> "$IMP/learning-data.jsonl" ;;          # missing keys
@@ -55,7 +56,7 @@ new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"
-  unset FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
+  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
   export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: only this fixture's fake runner counts
   export TE_PLUGIN="$T/repo" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_DAY=$DAY TE_DEPLOY=0 \
          FAKE_CLAUDE_LOG="$T/claude$1.log" PATH="$T/bin:$ORIG_PATH"
@@ -163,5 +164,14 @@ new 23; closed; export FAKE_JSONL=4; rc=$(imp)
 chk "M4: a complete row for a DIFFERENT day does not count -> retry" '[ "$rc" = 0 ] && grep -q "not recorded as data" <<<"$(inc)" && [ ! -e "$IMP/$DAY.done" ]'
 new 24; closed; mkdir -p "$IMP"; printf '%s\n' '{"day":"2026-11-30","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null}' > "$IMP/learning-data.jsonl"; rc=$(imp)
 chk "M5: appended valid row beside an older day's row -> accepted (positive control)" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ] && ! grep -q "not recorded as data" <<<"$(inc)"'
+
+# N: a passing change is only PROPOSED while the live-fill history is below TE_MIN_FILLS
+fills2() { printf 'hdr\n%s,BUY,x,,,,,,,0.01,,,,,,,,,False\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
+new 30; closed; fills2; export TE_DEPLOY=1 TE_MIN_FILLS=20 FAKE_EDIT=1 FAKE_RESULT="+0.8R on one buy"; rc=$(imp)
+chk "N: below TE_MIN_FILLS -> proposed on the branch, main left untouched" \
+  '[ "$rc" = 0 ] && grep -q "NOT deployed" <<<"$(inc)" && ! git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY" && git -C "$T/repo" show -s --format=%s "auto/$DAY" | grep -q "auto/$DAY"'
+new 31; closed; fills2; export TE_DEPLOY=1 TE_MIN_FILLS=1 FAKE_EDIT=1 FAKE_RESULT="+0.8R on one buy"; rc=$(imp)
+chk "N2: at TE_MIN_FILLS -> deploys, the change is on main (positive control for N)" \
+  '[ "$rc" = 0 ] && ! grep -q "NOT deployed" <<<"$(inc)" && git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY"'
 
 if [ "$FAILS" = 0 ]; then echo "ALL IMPROVE TESTS PASS"; else echo "IMPROVE TEST FAILURES: $FAILS"; exit 1; fi
