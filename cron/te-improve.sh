@@ -8,8 +8,9 @@ exec 9>"$CRON_DIR/improve.lock"; flock -n 9 || exit 0
 IMP="$TE_HOME/improve"; mkdir -p "$IMP"; DAY="${TE_DAY:-$TODAY}"
 exec >>"$IMP/$DAY.log" 2>&1
 expired && { log "expired"; exit 0; }
-[ -f "$IMP/$DAY.done" ] && exit 0                       # hourly 08:40-16:40: first run after the runner exits does the work
-if [ -n "$(runner_pids)" ]; then [ "$(date +%H)" -ge 16 ] && { echo "$DAY improver: runner still alive at 16:40, analysis skipped" >> "$IMP/incidents.md"; touch "$IMP/$DAY.done"; }; exit 0; fi
+[ -f "$IMP/$DAY.done" ] && exit 0                       # hourly 08:40-16:40: first run after te-close does the work
+# hold-to-exit leaves the runner alive all day, so a live runner no longer means the day is unfinished: gate on te-close having run.
+if [ ! -f "$CRON_DIR/close-$DAY.log" ]; then [ "$(date +%H)" -ge 16 ] && { echo "$DAY improver: te-close never ran by 16:40, analysis skipped" >> "$IMP/incidents.md"; touch "$IMP/$DAY.done"; }; exit 0; fi
 touch "$IMP/$DAY.done"
 DEPLOY="${TE_DEPLOY:-$([ "$(date +%u)" = 5 ] && echo 0 || echo 1)}"
 cd "$PLUG" || exit 1
@@ -23,13 +24,17 @@ log "== improver $DAY deploy=$DEPLOY base=${BASE:0:12}"
 timeout 5400 "$CLAUDE_BIN" -p "$P" --model "${TE_IMPROVE_MODEL:-claude-opus-5-5}" --permission-mode acceptEdits \
   --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null; RC=$?; log "claude rc=$RC"
 back() { git checkout -q -f main; inc "$1"; exit 0; }
-if [ "$RC" != 0 ]; then                                 # a crashed or timed-out agent must not burn the day: retry at the next hourly slot, 3 tries max
+retry() {                                               # a lost or lazy agent must not burn the day: retry at the next hourly slot, 3 tries max
   git checkout -q -f main 2>/dev/null
   A="$IMP/$DAY.attempts"; N=$(cat "$A" 2>/dev/null || echo 1)
-  if [ "$N" -lt 3 ]; then echo $((N+1)) > "$A"; rm -f "$IMP/$DAY.done"; inc "claude rc=$RC (attempt $N), retrying at the next hourly slot"
-  else inc "claude rc=$RC (attempt $N), giving up today"; fi
+  if [ "$N" -lt "${TE_IMPROVE_TRIES:-3}" ]; then echo $((N+1)) > "$A"; rm -f "$IMP/$DAY.done"; inc "$1 (attempt $N), retrying at the next hourly slot"
+  else inc "$1 (attempt $N), giving up today"; fi
   exit 0
-fi
+}
+[ "$RC" != 0 ] && retry "claude rc=$RC"
+# The day must produce a learning whether it traded, won, lost or waited: a dated learnings.md entry and a researched source in the verdict.
+grep -q "$DAY" "$IMP/learnings.md" 2>/dev/null || retry "no dated $DAY entry in learnings.md (nothing was learned)"
+grep -qE '^RESEARCH:.*https?://' "$IMP/$DAY.verdict" 2>/dev/null || retry "verdict has no RESEARCH: line with a source URL"
 [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || back "agent left branch $BR; discarded"
 git add -A >/dev/null; git diff --cached --quiet || git commit -qm "auto/$DAY: uncommitted agent edits"
 CH="$(git diff --name-only "$BASE"..HEAD)"

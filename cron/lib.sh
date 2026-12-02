@@ -16,7 +16,7 @@ TODAY="$(date +%F)"
 mkdir -p "$CRON_DIR" "$DIGESTS"
 EXPIRES="${TE_EXPIRES:-$(cat "$CRON_DIR/EXPIRES" 2>/dev/null || echo 2026-11-08)}"
 STATE="$CRON_DIR/session-$TODAY.state"          # started | aborted
-RUN_PAT='bin/python[0-9.]* [^ ]*scripts/te\.py run'   # pgrep -f pattern for the runner; anchored to the interpreter so a shell whose text merely mentions it never matches
+RUN_PAT="${RUN_PAT:-bin/python[0-9.]* [^ ]*scripts/te\.py run}"   # pgrep -f pattern for the runner; anchored to the interpreter so a shell whose text merely mentions it never matches. Overridable so tests can scope it to their own fake te.py and not see the machine's real runner.
 
 log()   { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 # push <text>: best-effort WhatsApp message to the user's OWN chat through the local bridge (127.0.0.1:8081). Off unless $TE_HOME/notify exists

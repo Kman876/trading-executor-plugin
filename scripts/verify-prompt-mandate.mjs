@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Asserts cron/improve-prompt.md keeps the mandatory research + learning mandate.
+// Usage: node scripts/verify-prompt-mandate.mjs [path-to-prompt]
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const file = process.argv[2] || join(root, 'cron/improve-prompt.md');
+const t = readFileSync(file, 'utf8');
+const results = [];
+const check = (name, ok) => results.push([name, !!ok]);
+
+const keys = ['CHANGE:', 'REPLAY:', 'RESULT:', 'RESEARCH:', 'LESSON:', 'AREA:'];
+const pos = keys.map(k => t.search(new RegExp('^\\s+' + k, 'm')));
+check('six verdict lines present', pos.every(p => p >= 0));
+check('verdict lines in order CHANGE,REPLAY,RESULT,RESEARCH,LESSON,AREA', pos.every((p, i) => p >= 0 && (i === 0 || p > pos[i - 1])));
+check('RESEARCH: line requires https:// source URL', /^\s+RESEARCH:.*https:\/\//m.test(t));
+check('research/learning mandatory on every day incl. no-trade', /MANDATE:[^\n]*every trading day[^\n]*MUST research/i.test(t) && /no trade \/ all WAIT/i.test(t));
+check('"nothing to learn" declared never acceptable', /nothing to learn[^\n]*NEVER acceptable/i.test(t));
+check('dated learnings.md entry with {{DAY}} token', /APPEND a NEW entry to \{\{IMP\}\}\/learnings\.md that begins with the date \{\{DAY\}\}/.test(t));
+check('no-change still requires research + learning entry', /still requires step 3/i.test(t));
+check('reads closing exit from fills-opus.csv', /fills-opus\.csv/.test(t) && /AFTER the 08:10/.test(t));
+check('placeholders {{DAY}} {{DEPLOY}} {{IMP}} {{BRANCH}} present', ['DAY', 'DEPLOY', 'IMP', 'BRANCH'].every(p => t.includes(`{{${p}}}`)));
+check('HARD RULES protected-file list intact', /HARD RULES/.test(t) && ['executor/risk.py', 'scripts/set-login.sh', 'cron/te-improve.sh', 'cron/te-weekly.sh', 'cron/improve-prompt.md'].every(f => t.includes(f)));
+check('DEMO / never-live rules intact', /DEMO trade_mode/.test(t) && /Never switch to a live account/.test(t) && /never place or close orders/.test(t) && /never push or merge/.test(t));
+
+const weasels = [/when the weakness/i, /if there is (something|anything) to learn/i, /no research/i, /if (the )?(weakness|evidence) (is|warrants)[^.\n]*research/i, /research it\b/i, /only if[^.\n]*research/i, /optional[^.\n]*research|research[^.\n]*optional/i];
+for (const w of weasels) {
+  const m = t.match(w);
+  check(`no conditional research wording ${w}${m ? ` (found: "${m[0]}")` : ''}`, !m);
+}
+
+let bad = 0;
+for (const [n, ok] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}`); if (!ok) bad++; }
+if (bad) { console.log(`PROMPT MANDATE BROKEN: ${bad} failure(s)`); process.exit(1); }
+console.log('PROMPT MANDATE OK');

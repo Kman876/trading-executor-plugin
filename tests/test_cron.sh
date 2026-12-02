@@ -56,6 +56,7 @@ new() {
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"   # lib.sh falls back to 2026-11-08 without this file, so every session test turned into "expired: nothing to do" after that date
   unset TE_RETRY_GAP_MIN TE_MAX_ATTEMPTS TE_OVERRIDE_AFTER TE_MAX_STARTS TE_MAX_REPAIRS TE_FLAT_POLLS TE_FLAT_SLEEP FAKE_SKIP_DEMO FAKE_POS FAKE_STATUS_RC FAKE_DECISION FAKE_OPUS TE_DRY TE_EXPIRES FAKE_PREFLIGHT_RC TE_PLUGIN TE_TUNNEL_WAIT FAKE_TUNNEL_STUCK FAKE_SSH_LOG FAKE_SSH_SLEEP FAKE_CLAUDE_LOG
+  export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: a real runner on this machine must not be mistaken for the fixture's
   export TE_PREFLIGHT="$T/te-preflight-fake.sh" TE_PY="$T/scripts/te.py" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_FAKE_CRON="$T/fakecron" PATH="$T/bin:$ORIG_PATH"
   : > "$T/fakecron"
 }

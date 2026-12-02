@@ -7,6 +7,7 @@ for t in test_parity test_risk test_engine test_broker test_journal test_runner 
   echo "=== $t"; $PY tests/$t.py $( [ "$t" = test_parity ] && echo --real ) || rc=1
 done
 echo "=== test_cron (G10)"; bash tests/test_cron.sh || rc=1
+echo "=== test_improve"; bash tests/test_improve.sh || rc=1
 [ -f .claude-plugin/plugin.json ] && command -v claude >/dev/null && { echo "=== claude plugin validate"; claude plugin validate . || rc=1; }
 [ $rc = 0 ] && echo "ALL OFFLINE GATES PASS" || echo "GATE FAILURE"
 exit $rc
