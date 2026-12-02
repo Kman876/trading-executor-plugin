@@ -354,14 +354,15 @@ class Engine:
         self._risk0, self._entry_t, self._no_risk_logged = None, None, False
 
     def _excursions(self, p: dict, pip: float) -> None:
-        """MFE/MAE in R from closed bid bars between entry and exit (approximate: ignores the spread on shorts)."""
+        """MFE/MAE in R from closed bid bars between entry and exit (approximate: ignores the spread on shorts).
+        The exit bar is left out because its high/low include price after the exit; the exit price stands in for it."""
         try:
-            b = self.broker.closed_bars()
-            seg = b[(b.index >= self._floor(p["entry_t"])) & (b.index <= pd.Timestamp(p["exit_t"]))]
-            if seg.empty or not p.get("risk_pips"):
+            if not p.get("risk_pips"):
                 return
-            risk = p["risk_pips"] * pip
-            hi, lo, e = float(seg.high.max()), float(seg.low.min()), p["entry"]
+            b = self.broker.closed_bars()
+            seg = b[(b.index >= self._floor(p["entry_t"])) & (b.index < self._floor(p["exit_t"]))]
+            risk, e, x = p["risk_pips"] * pip, p["entry"], p["exit"]
+            hi, lo = max([x, *seg.high]), min([x, *seg.low])
             fav, adv = ((hi - e), (e - lo)) if p["side"] > 0 else ((e - lo), (hi - e))
             p["mfe_R"], p["mae_R"] = max(fav, 0.0) / risk, max(adv, 0.0) / risk
         except Exception as e:                                  # telemetry must never break an exit

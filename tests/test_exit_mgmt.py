@@ -137,6 +137,23 @@ now = b.add_bar(high=entry + 0.215, close=entry + 0.212)       # a new best: the
 e.step(now)
 check("a new best price ratchets the trail up", b.pos["sl"] > prev, f"{prev} -> {b.pos['sl']}")
 
+# --- 3b. MFE/MAE ignore price after the exit (2026-12-02: a breakeven stop at 13:12 was logged as MAE 1.61R because the 13:10 bar crashed on past it)
+for side in (1, -1):
+    b, e = entered(side=side)
+    entry, risk = b.pos["price"], e._risk0
+    b.add_bar(high=entry + 0.030, low=entry - 0.030, close=entry)
+    b.add_bar(high=entry + 0.300, low=entry - 0.300, close=entry)  # the exit happens inside this bar, then price runs on
+    p = dict(e.pending, exit_t=b.bars.index[-1] + pd.Timedelta(seconds=162), exit=entry)
+    e._excursions(p, 0.01)
+    check(f"side {side}: the part of the exit bar after the exit is not counted",
+          abs(p["mae_R"] - 0.030 / risk) < 0.02 and abs(p["mfe_R"] - 0.030 / risk) < 0.02, f"mae={p.get('mae_R')} mfe={p.get('mfe_R')}")
+    p["exit"] = entry - side * risk                               # a real stop-out is still a full 1R MAE
+    e._excursions(p, 0.01)
+    check(f"side {side}: the exit price itself counts", abs(p["mae_R"] - 1.0) < 1e-6, f"mae={p.get('mae_R')}")
+    p["exit_t"] = b.bars.index[0] - BAR                           # no full bar between entry and exit: the exit price alone decides
+    e._excursions(p, 0.01)
+    check(f"side {side}: an exit inside the entry bar still gets MFE/MAE", abs(p["mae_R"] - 1.0) < 1e-6 and p["mfe_R"] == 0.0, f"mae={p.get('mae_R')} mfe={p.get('mfe_R')}")
+
 # --- 4. a SHORT trails the other way
 b, e = entered(side=-1)
 entry = b.pos["price"]
