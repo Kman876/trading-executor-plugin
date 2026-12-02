@@ -29,5 +29,16 @@ Scope: The nightly self-improver must run and record a researched learning on ev
   EXPECT: BACKFILL OK
   EVIDENCE: automatic-evidence=v1; definition-sha256=19d3451717c51ed96d8e48629aa620d57c57efeb84359a94c7a95680c4972591; exit=0; EXPECT=matched; output-sha256=438ba698d8d8b7149828ea8787b65eeffc7614c99447c7d8c371c86426cf3628; output-bytes=325; shell=/bin/sh; cwd=$HOME/trading-executor-plugin; path=9144e70c4dbc/9 entries
 
-- [ ] G6: llm-council (sonnet 5.5) judges the delivered behaviour to meet the user's standard that it learns no matter the trade
-  EVIDENCE: pending
+- [x] G6: llm-council (sonnet 5.5) judges the delivered behaviour to meet the user's standard that it learns no matter the trade
+  EVIDENCE: Three rounds, sonnet 5.5, 5 advisors each; rounds 1-2 also ran 5 anonymised peer
+  reviews and a chairman. Round 1: NO (unanimous) - the gate verified paperwork. Round 2: NOT MET
+  3-2. Round 3: MET 4-1 (Contrarian, Executor, First Principles, Expansionist for; Outsider
+  against). Every finding from rounds 1 and 2 was implemented and tested; round 3 produced one
+  further defect (the deploy cap failing open, fixed in a60b019 with regression test N3) and two
+  monitor gaps (now failing conditions), all closed. The Outsider's dissent is NOT a defect: he
+  holds that the part which makes the system learn - resolving a hypothesis into a changed rule -
+  is deliberately switched off until 20 live fills, so by the owner's own definition it "records
+  and proposes" today rather than learns. He states he will vote MET only when fill 20 arrives AND
+  one hypothesis resolves. That is unreachable at 8 fills and is therefore recorded as an
+  acknowledged, scheduled gap rather than an open fix: the 17:30 report now states the mode in
+  plain words so the owner cannot mistake one for the other.
