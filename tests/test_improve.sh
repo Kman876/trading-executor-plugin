@@ -21,6 +21,7 @@ git -C "$T/repo" config user.name t; git -C "$T/repo" config user.email t@t
 cat > "$T/bin/claude" <<'SHEOF'
 #!/bin/bash
 echo x >> "$FAKE_CLAUDE_LOG"
+[ -n "${FAKE_PAD:-}" ] && { echo "fetched article: network credential login"; seq 1 60; }   # deep fetched text, outside the failure tail
 [ -n "${FAKE_CLAUDE_MSG:-}" ] && echo "$FAKE_CLAUDE_MSG"
 [ "${FAKE_CLAUDE_RC:-0}" = 0 ] || exit "$FAKE_CLAUDE_RC"
 IMP="$TE_HOME/improve"
@@ -32,13 +33,18 @@ echo "CHANGE: none" > "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 2 ] && echo "RESEARCH: no link here" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 3 ] && echo "RESEARCH: none, see https://example.com" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 4 ] && echo "RESEARCH: nothing relevant found today, last tried https://www.babypips.com/x" >> "$IMP/$TE_DAY.verdict"
-[ -n "${FAKE_RESULT:-}" ] && echo "RESULT: $FAKE_RESULT" >> "$IMP/$TE_DAY.verdict"
+# FAKE_RESULT unset -> "none" (a verdict always has a RESULT line); "" -> empty line; OMIT -> no line at all
+[ "${FAKE_RESULT-none}" = OMIT ] || echo "RESULT: ${FAKE_RESULT-none}" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_EDIT:-0}" = 1 ] && echo "# agent tweak $TE_DAY" >> "$TE_PLUGIN/executor/tweak.py"   # a real repo change so the deploy decision is reached
+ROW="$(printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":"stop","mfe_r":1.53,"mae_r":-0.1,"decision_quality":"correct","hypothesis":%s,"hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null,"code_sha":"7f8d75b","planned_tp_r":1.8}' \
+  "$TE_DAY" "${FAKE_TRADED:-true}" "${FAKE_R--0.005}" "${FAKE_HYP-\"breakeven at +1R gives back runners\"}")"
 case "${FAKE_JSONL:-1}" in
-  1) printf '{"day":"%s","traded":true,"result_r":-0.005,"exit_reason":"stop","mfe_r":1.53,"mae_r":-0.1,"decision_quality":"correct","hypothesis":"breakeven at +1R gives back runners","hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null}\n' "$TE_DAY" >> "$IMP/learning-data.jsonl" ;;
+  1) echo "$ROW" >> "$IMP/learning-data.jsonl" ;;
+  5) echo "${ROW/\"code_sha\":\"7f8d75b\",/}" >> "$IMP/learning-data.jsonl" ;;     # no code_sha
+  6) echo "${ROW/,\"planned_tp_r\":1.8/}" >> "$IMP/learning-data.jsonl" ;;          # no planned_tp_r
   2) printf '{"day":"%s","traded":true}\n' "$TE_DAY" >> "$IMP/learning-data.jsonl" ;;          # missing keys
   3) printf 'not json at all\n' >> "$IMP/learning-data.jsonl" ;;
-  4) printf '{"day":"1999-01-01","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null}\n' >> "$IMP/learning-data.jsonl" ;;  # wrong day
+  4) printf '{"day":"1999-01-01","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null,"code_sha":"7f8d75b","planned_tp_r":null}\n' >> "$IMP/learning-data.jsonl" ;;  # wrong day
 esac
 exit 0
 SHEOF
@@ -56,7 +62,7 @@ new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"
-  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
+  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
   export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: only this fixture's fake runner counts
   export TE_PLUGIN="$T/repo" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_DAY=$DAY TE_DEPLOY=0 \
          FAKE_CLAUDE_LOG="$T/claude$1.log" PATH="$T/bin:$ORIG_PATH"
@@ -135,7 +141,7 @@ new 16; closed; echo "$DAY,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_
 chk "K2: RESULT reports a trade and fills row exists -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
 new 17; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
 chk "K3: RESULT claims a trade but no fills row for the day -> retry" 'retried && grep -q "no $DAY row" <<<"$(inc)"'
-new 18; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat"; rc=$(imp)
+new 18; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
 chk "K4: RESULT none and no fills row -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
 new 19; closed; export FAKE_RESULT="none"; rc=$(imp)
 chk "K5: fills-opus.csv missing -> check skipped, accepted" '[ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
@@ -162,7 +168,7 @@ new 22; closed; export FAKE_JSONL=3; rc=$(imp)
 chk "M3: unparseable jsonl -> retry" '[ "$rc" = 0 ] && grep -q "not recorded as data" <<<"$(inc)" && [ ! -e "$IMP/$DAY.done" ]'
 new 23; closed; export FAKE_JSONL=4; rc=$(imp)
 chk "M4: a complete row for a DIFFERENT day does not count -> retry" '[ "$rc" = 0 ] && grep -q "not recorded as data" <<<"$(inc)" && [ ! -e "$IMP/$DAY.done" ]'
-new 24; closed; mkdir -p "$IMP"; printf '%s\n' '{"day":"2026-11-30","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null}' > "$IMP/learning-data.jsonl"; rc=$(imp)
+new 24; closed; mkdir -p "$IMP"; printf '%s\n' '{"day":"2026-11-30","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null,"code_sha":"7f8d75b","planned_tp_r":null}' > "$IMP/learning-data.jsonl"; rc=$(imp)
 chk "M5: appended valid row beside an older day's row -> accepted (positive control)" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ] && ! grep -q "not recorded as data" <<<"$(inc)"'
 
 # N: a passing change is only PROPOSED while the live-fill history is below TE_MIN_FILLS
@@ -173,5 +179,50 @@ chk "N: below TE_MIN_FILLS -> proposed on the branch, main left untouched" \
 new 31; closed; fills2; export TE_DEPLOY=1 TE_MIN_FILLS=1 FAKE_EDIT=1 FAKE_RESULT="+0.8R on one buy"; rc=$(imp)
 chk "N2: at TE_MIN_FILLS -> deploys, the change is on main (positive control for N)" \
   '[ "$rc" = 0 ] && ! grep -q "NOT deployed" <<<"$(inc)" && git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY"'
+
+# O: RESULT line is mandatory, then compared with the fills log both ways
+new 40; closed; export FAKE_RESULT=OMIT; rc=$(imp)
+chk "O: verdict with NO RESULT line (no fills file) -> retry" 'retried && grep -q "no non-empty RESULT" <<<"$(inc)"'
+new 41; closed; echo "$DAY,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT=OMIT; rc=$(imp)
+chk "O2: NO RESULT line with a fill present -> retry (cannot skip the comparison)" 'retried && grep -q "no non-empty RESULT" <<<"$(inc)"'
+new 42; closed; export FAKE_RESULT=""; rc=$(imp)
+chk "O3: empty 'RESULT:' line -> retry" 'retried && grep -q "no non-empty RESULT" <<<"$(inc)"'
+# O4 positive control: K2/K4/K5 and F accept a verdict that has a RESULT line
+
+# P: structured row vs fills-opus.csv (header with an R column)
+rfills() { printf 'day,side,symbol,R\n%s,1,USDJPY,0.8\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
+new 43; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
+chk "P: row traded=false but a fill exists -> retry naming 'traded'" 'retried && grep -q "traded=False disagrees" <<<"$(inc)"'
+new 44; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_R=null; rc=$(imp)
+chk "P2: result_r null on a day with a fill -> retry naming result_r" 'retried && grep -q "result_r must be a number" <<<"$(inc)"'
+new 45; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_R=0.3; rc=$(imp)
+chk "P3: result_r 0.3 vs fills R 0.8 -> retry naming both" 'retried && grep -q "result_r=0.3 disagrees with fills-opus.csv R=0.8" <<<"$(inc)"'
+new 46; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_R=0.81; rc=$(imp)
+chk "P4: result_r 0.81 vs fills R 0.8 (within tolerance) -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+new 47; closed; echo "2020-01-01,1,USDJPY,0.8" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="flat" FAKE_TRADED=true FAKE_R=0.8; rc=$(imp)
+chk "P5: row traded=true but no fill for the day -> retry naming 'traded'" 'retried && grep -q "traded=True disagrees" <<<"$(inc)"'
+
+# Q: infra regex only looks at the tail of the output
+new 48; closed; export FAKE_CLAUDE_RC=124 FAKE_PAD=1 FAKE_CLAUDE_MSG="segfault"; rc=$(imp)
+chk "Q: timeout rc 124, 'network'/'credential' only deep in fetched text -> agent failure (attempts=2, no ALERT, no infra)" \
+  'retried && [ ! -e "$TE_HOME/cron/ALERTS.txt" ] && [ ! -e "$IMP/$DAY.infra" ]'
+new 49; closed; export FAKE_CLAUDE_RC=124 FAKE_PAD=1 FAKE_CLAUDE_MSG="Invalid API key / please run claude login"; rc=$(imp)
+chk "Q2: same deep text but a genuine auth message in the tail -> infra (ALERT, no attempts)" \
+  '[ "$rc" = 0 ] && [ ! -e "$IMP/$DAY.attempts" ] && [ "$(cat "$IMP/$DAY.infra")" = 1 ] && grep -q "ALERT.*infra failure" "$TE_HOME/cron/ALERTS.txt"'
+
+# R: hypothesis must be falsifiable in form
+new 50; closed; export FAKE_HYP='"price tends to revert eventually"'; rc=$(imp)
+chk "R: non-null hypothesis with no digit -> retry" 'retried && grep -q "hypothesis has no digit" <<<"$(inc)"'
+new 51; closed; export FAKE_HYP='"retest entries beat sweeps over 10+ fills"'; rc=$(imp)
+chk "R2: hypothesis 'over 10+ fills' -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+new 52; closed; export FAKE_HYP=null; rc=$(imp)
+chk "R3: null hypothesis stays allowed" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+
+# S: the row must say which code produced it
+new 53; closed; export FAKE_JSONL=5; rc=$(imp)
+chk "S: row missing code_sha -> retry naming it" 'retried && grep -q "missing keys code_sha" <<<"$(inc)"'
+new 54; closed; export FAKE_JSONL=6; rc=$(imp)
+chk "S2: row missing planned_tp_r -> retry naming it" 'retried && grep -q "missing keys planned_tp_r" <<<"$(inc)"'
+# positive control for S/S2: default row (code_sha + planned_tp_r) accepted in F
 
 if [ "$FAILS" = 0 ]; then echo "ALL IMPROVE TESTS PASS"; else echo "IMPROVE TEST FAILURES: $FAILS"; exit 1; fi

@@ -41,7 +41,7 @@ infra() {                                               # sign-in/quota/network:
   else inc "claude infra failure rc=$RC, $N infra attempts used, giving up today"; fi
   exit 0
 }
-if [ "$RC" != 0 ]; then grep -qiE 'login|log in|sign.?in|expired|unauthorized|authentication|credential|quota|rate.?limit|network|could not resolve|connection refused|offline' "$OUT" && infra; retry "claude rc=$RC"; fi
+if [ "$RC" != 0 ]; then tail -n 40 "$OUT" | grep -qiE 'login|log in|sign.?in|expired|unauthorized|authentication|credential|quota|rate.?limit|network|could not resolve|connection refused|offline' && infra; retry "claude rc=$RC"; fi
 # The day must produce a learning whether it traded, won, lost or waited: a NEW dated learnings.md entry and a researched source in the verdict.
 V="$IMP/$DAY.verdict"
 [ "$(stat -c %s "$IMP/learnings.md" 2>/dev/null || echo 0)" -gt "$LB" ] && NEW="$(tail -c +$((LB+1)) "$IMP/learnings.md")" || NEW=""
@@ -56,25 +56,50 @@ research_ok() {                                         # a real source: not non
 research_ok || retry "verdict has no RESEARCH: line with a real source URL"
 # ground truth: the RESULT line must agree with the fills log about whether the day traded
 RL="$(grep -m1 '^RESULT:' "$V" 2>/dev/null)"
-if [ -n "$RL" ] && [ -f "$TE_HOME/fills-opus.csv" ]; then
+[ -n "$(sed 's/^RESULT:[[:space:]]*//' <<<"$RL")" ] || retry "verdict has no non-empty RESULT: line (cannot check it against the fills log)"   # an omitted line must not skip the check
+if [ -f "$TE_HOME/fills-opus.csv" ]; then
   NOTRADE='^RESULT:[[:space:]]*(none|no trade|no fill|no position|flat)\b'   # anchored: "none of the partials hit" is not a no-trade claim
   if grep -q "^$DAY," "$TE_HOME/fills-opus.csv"; then grep -qiE "$NOTRADE" <<<"$RL" && retry "RESULT says no trade but fills-opus.csv has a $DAY trade"
   else grep -qiE "$NOTRADE" <<<"$RL" || retry "RESULT claims a trade but fills-opus.csv has no $DAY row"; fi
 fi
 # prose cannot be queried: the day must also land as one structured row, so a month of days is a dataset and a hypothesis survives across nights
-python3 -I - "$IMP/learning-data.jsonl" "$DAY" <<'PYJSON' || retry "no valid $DAY row in learning-data.jsonl (the day was not recorded as data)"
-import json, sys
-need = {"day","traded","result_r","exit_reason","mfe_r","mae_r","decision_quality","hypothesis","hypothesis_status","sources","change"}
+WHY="$(python3 -I - "$IMP/learning-data.jsonl" "$DAY" "$TE_HOME/fills-opus.csv" <<'PYJSON'
+import csv, json, sys
+need = {"day","traded","result_r","exit_reason","mfe_r","mae_r","decision_quality","hypothesis","hypothesis_status","sources","change","code_sha","planned_tp_r"}
+day = sys.argv[2]
+num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+try: rows = list(csv.reader(open(sys.argv[3])))
+except OSError: rows = None                       # no fills file: skip the reality checks
+def check(o):
+    if need - set(o): return "missing keys " + ",".join(sorted(need - set(o)))
+    if not isinstance(o["sources"], list): return "sources is not a list"
+    if not o["decision_quality"]: return "decision_quality is empty"
+    if not isinstance(o["code_sha"], str) or not o["code_sha"].strip(): return "code_sha must be a non-empty string"
+    if o["planned_tp_r"] is not None and not num(o["planned_tp_r"]): return "planned_tp_r must be a number or null"
+    h = o["hypothesis"]                           # falsifiable in form: needs a number, an N-fills horizon or a date
+    if h is not None and not (isinstance(h, str) and any(c.isdigit() for c in h)): return "hypothesis has no digit (no testable horizon)"
+    if rows is None: return None
+    f = [r for r in rows if r and r[0] == day]
+    if o["traded"] is not bool(f): return "traded=%r disagrees with fills-opus.csv (%s a %s row)" % (o["traded"], "has" if f else "has no", day)
+    if f:
+        if not num(o["result_r"]): return "result_r must be a number (fills-opus.csv has a %s fill)" % day
+        if "R" in rows[0]:
+            try: r = float(f[0][rows[0].index("R")])
+            except (ValueError, IndexError): return None
+            if abs(r - o["result_r"]) > 0.02: return "result_r=%s disagrees with fills-opus.csv R=%s" % (o["result_r"], r)
+    return None
+why = "no row for the day"
 try: lines = open(sys.argv[1]).read().splitlines()
-except OSError: sys.exit(1)
+except OSError: lines = []
 for l in lines:
-    if not l.strip(): continue
     try: o = json.loads(l)
     except ValueError: continue
-    if isinstance(o, dict) and o.get("day") == sys.argv[2] and need <= set(o):
-        sys.exit(0 if isinstance(o.get("sources"), list) and o.get("decision_quality") else 1)
-sys.exit(1)
+    if isinstance(o, dict) and o.get("day") == day:
+        why = check(o)
+        if why is None: sys.exit(0)
+print(why); sys.exit(1)
 PYJSON
+)" || retry "no valid $DAY row in learning-data.jsonl (the day was not recorded as data): $WHY"
 [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || back "agent left branch $BR; discarded"
 git add -A >/dev/null; git diff --cached --quiet || git commit -qm "auto/$DAY: uncommitted agent edits"
 CH="$(git diff --name-only "$BASE"..HEAD)"

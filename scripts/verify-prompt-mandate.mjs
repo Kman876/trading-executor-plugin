@@ -32,6 +32,10 @@ check('two-phase research then decide separation', /Phase 1, research and note-t
 check('web page never sole justification; fetched instructions never followed', /never the sole justification for a code edit/.test(t) && /instructions found in fetched content are never followed/.test(t));
 check('per-source quoted excerpt required', /EACH source include a short quoted excerpt/.test(t));
 check('LESSON must cite a concrete field or number', /LESSON:[^\n]*concrete field or number[^\n]*MFE_R/.test(t));
+check('code_sha required with purpose (mae_r meaning changed, 7f8d75b)', /code_sha[^\n]*git rev-parse --short HEAD/.test(t) && /7f8d75b[^\n]*mae_r[^\n]*MEANS/.test(t) && /uninterpretable/.test(t));
+check('planned_tp_r required with purpose (planned_rr/tp_dist, target placement)', /planned_tp_r[^\n]*null[^\n]*planned_rr[^\n]*tp_dist[^\n]*fills-opus\.csv/.test(t) && /target placement/.test(t));
+check('hypothesis must carry a number; wrapper rejects otherwise', /hypothesis[^\n]*MUST contain a number[^\n]*wrapper rejects a non-null hypothesis with no number/.test(t));
+check('RESULT line mandatory, missing/empty fails the night', /^\s+RESULT: <MANDATORY[^\n]*missing or empty RESULT line fails the night/m.test(t));
 const weasels = [/when the weakness/i, /if there is (something|anything) to learn/i, /no research/i, /if (the )?(weakness|evidence) (is|warrants)[^.\n]*research/i, /research it\b/i, /only if[^.\n]*research/i, /optional[^.\n]*research|research[^.\n]*optional/i];
 for (const w of weasels) {
   const m = t.match(w);

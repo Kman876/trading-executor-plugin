@@ -44,13 +44,41 @@ if [ -s "$V" ]; then
   else res FAIL "RESULT says trade=$claims but fills-opus.csv says trade=$fill"; fi
 fi
 
+# 5 hypothesis ledger (reporting only, nothing is auto-resolved): open = status new/untested/missing. Uses $PY like lib.sh's push, not whatever python3 is on PATH.
+HYP="$("$PY" -I - "$IMP/learning-data.jsonl" <<'PYEOF' 2>/dev/null
+import json, re, sys
+rows = []
+try:
+    for ln in open(sys.argv[1]):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("hypothesis"):
+            rows.append(r)
+except OSError:
+    pass
+if not rows:
+    sys.exit(0)
+st = lambda r: str(r.get("hypothesis_status") or "untested").lower()
+opn = sorted((r for r in rows if st(r) in ("new", "untested")), key=lambda r: str(r.get("day")))
+sup = sum(st(r) == "supported" for r in rows); rej = sum(st(r) == "rejected" for r in rows)
+print("Hypotheses: %d open/untested, %d supported, %d rejected so far." % (len(opn), sup, rej))
+if opn:
+    h = str(opn[0]["hypothesis"]); m = re.search(r"\b(over|within)\b(.*)$", h)
+    print("Oldest open: %s, horizon: %s" % (opn[0].get("day", "?"), m.group(2).strip() if m else "none stated"))
+PYEOF
+)"
+[ -n "$HYP" ] || HYP="Hypotheses: none recorded (no learning-data.jsonl rows)."
 [ "$BAD" = 0 ] && VERDICT=PASS || VERDICT=FAIL
 SUMMARY="learncheck $DAY $VERDICT ($BAD failing)"
-if [ "${TE_DRY:-0}" = 1 ]; then printf '[dry] %s\n%s' "$SUMMARY" "$OUT"; [ "$BAD" = 0 ]; exit; fi
-{ printf '%s\n' "$SUMMARY"; printf '%s' "$OUT"; } | tee "$IMP/learncheck-$DAY.txt" >> "$CRON_DIR/learncheck-$DAY.log"
+if [ "${TE_DRY:-0}" = 1 ]; then printf '[dry] %s\n%s%s\n' "$SUMMARY" "$OUT" "$HYP"; [ "$BAD" = 0 ]; exit; fi
+{ printf '%s\n' "$SUMMARY"; printf '%s' "$OUT"; printf '%s\n' "$HYP"; } | tee "$IMP/learncheck-$DAY.txt" >> "$CRON_DIR/learncheck-$DAY.log"
 cat "$IMP/learncheck-$DAY.txt"
 [ -r "$TE_HOME/notify" ] || log "learncheck: no $TE_HOME/notify, push skipped" >> "$CRON_DIR/learncheck-$DAY.log"
 FAILS3="$(printf '%s' "$OUT" | grep '^FAIL' | cut -c7- | head -3 | tr '\n' ';')"
 # every day gets a message: alert (log+ALERTS+push) on FAIL, a plain push on PASS, so silence is never mistaken for success
-if [ "$BAD" != 0 ]; then alert "$SUMMARY: $FAILS3"; else push "$SUMMARY"; fi
+# TE_PUSH_MAX=999: this is the one message whose absence means failure, so the daily cap (shared by alert and push) must never swallow it
+HYP1="$(printf '%s' "$HYP" | tr '\n' ' ')"
+if [ "$BAD" != 0 ]; then TE_PUSH_MAX=999 alert "$SUMMARY: $FAILS3 | $HYP1"; else TE_PUSH_MAX=999 push "$SUMMARY | $HYP1"; fi
 [ "$BAD" = 0 ]

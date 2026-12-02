@@ -527,6 +527,19 @@ lc_new 147; export TE_DAY=2026-11-29; lc
 chk "learncheck: a weekend with no session exits 0 quietly (no push, no files)" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
 lc_new 148; lc_good; export TE_DRY=1; rm "$IMP/$TE_DAY.verdict"; lc
 chk "learncheck: TE_DRY=1 prints, sends nothing, writes no result file" '[ "$lcrc" = 1 ] && grep -q "^\[dry\]" <<<"$lcout" && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
+lc_new 149; lc_good; lc
+chk "learncheck hypothesis: no learning-data.jsonl at all reports none recorded and does not break the PASS" '[ "$lcrc" = 0 ] && grep -q "Hypotheses: none recorded" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 150; lc_good; printf '{"day":"2026-12-02","hypothesis":"Target at tp beats 2.5R, over 10 or more fills after 2026-11-17.","hypothesis_status":"untested"}\n' > "$IMP/learning-data.jsonl"; lc
+chk "learncheck hypothesis: one untested hypothesis is reported open with its day and horizon, in the file and the push" '[ "$lcrc" = 0 ] && grep -q "1 open/untested, 0 supported, 0 rejected" "$IMP/learncheck-$TE_DAY.txt" && grep -q "Oldest open: 2026-12-02, horizon: 10 or more fills" "$IMP/learncheck-$TE_DAY.txt" && grep -q "1 open/untested" "$TE_CURL_LOG.body"'
+lc_new 151; lc_good; printf '%s\n' '{"day":"2026-11-30","hypothesis":"a","hypothesis_status":"supported"}' '{"day":"2026-12-01","hypothesis":"b","hypothesis_status":"rejected"}' '{"day":"2026-12-02","hypothesis":"c","hypothesis_status":"rejected"}' 'not json' '{"day":"2026-11-29","hypothesis":"d, within 5 fills","hypothesis_status":"new"}' > "$IMP/learning-data.jsonl"; lc
+chk "learncheck hypothesis: a supported/rejected/new mix is counted correctly and the oldest open one is named" '[ "$lcrc" = 0 ] && grep -q "1 open/untested, 1 supported, 2 rejected" "$IMP/learncheck-$TE_DAY.txt" && grep -q "Oldest open: 2026-11-29, horizon: 5 fills" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 152; lc_good; export TE_PUSH_MAX=2; echo 2 > "$TE_HOME/cron/push-count-$(date +%F)"; lc
+chk "learncheck: with the daily push cap already exhausted the PASS report is still sent" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 1 ]'
+lc_new 153; lc_good; rm "$IMP/$TE_DAY.verdict"; export TE_PUSH_MAX=2; echo 2 > "$TE_HOME/cron/push-count-$(date +%F)"; lc
+chk "learncheck: with the daily push cap exhausted the FAIL alert is still sent" '[ "$lcrc" = 1 ] && [ "$(pushes)" = 1 ]'
+lc_new 154; export TE_PUSH_MAX=2; echo 2 > "$TE_HOME/cron/push-count-$(date +%F)"; al "some other alert"
+chk "push: an ordinary alert is still capped when the cap is used up (exemption is learncheck-only)" '[ "$(pushes)" = 0 ]'
+unset TE_PUSH_MAX
 unset TE_DAY TE_DRY
 
 [ $FAILS = 0 ] && echo "PASS ALL" || { echo "$FAILS FAILED"; exit 1; }
