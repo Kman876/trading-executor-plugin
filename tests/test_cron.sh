@@ -507,7 +507,8 @@ chk "wan: a dead router decides to fail over to the laptop tether" '[ "$(TE_WAN_
 
 # 2026-12-02: the improver skipped days silently; te-learncheck.sh is the independent daily check (pushes pass or fail)
 lc_new() { pnew "$1"; printf 'WA_TO=1234567890@s.whatsapp.net\n' > "$TE_HOME/notify"; unset TE_DAY; export TE_DAY=2026-12-02; IMP="$TE_HOME/improve"; mkdir -p "$IMP"; }  # 2026-12-02 is a Wednesday
-lc_good() { printf 'CHANGE: none\nRESULT: none, 0.0R\nLESSON: waited\nRESEARCH: https://babypips.com/learn\n' > "$IMP/$TE_DAY.verdict"; echo "ran" > "$IMP/$TE_DAY.log"; printf '## %s (night 1)\n' "$TE_DAY" > "$IMP/learnings.md"; }
+lc_row() { printf '{"day":"%s","traded":false,"result_r":0,"exit_reason":"none","mfe_r":0,"mae_r":0,"decision_quality":"ok","hypothesis":"%s","hypothesis_status":"%s","sources":[],"change":"none","code_sha":"abc1234","planned_tp_r":2.5}\n' "$1" "${2:-}" "${3:-untested}"; }
+lc_good() { printf 'CHANGE: none\nRESULT: none, 0.0R\nLESSON: waited\nRESEARCH: https://babypips.com/learn\n' > "$IMP/$TE_DAY.verdict"; echo "ran" > "$IMP/$TE_DAY.log"; printf '## %s (night 1)\n' "$TE_DAY" > "$IMP/learnings.md"; lc_row "$TE_DAY" > "$IMP/learning-data.jsonl"; }
 lc() { lcout=$(bash "$CRON/te-learncheck.sh" 2>&1); lcrc=$?; }
 lc_new 140; lc_good; lc
 chk "learncheck: a fully good day PASSes and the push stub WAS called (daily notify)" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 1 ] && grep -q "PASS" "$IMP/learncheck-$TE_DAY.txt"'
@@ -527,11 +528,11 @@ lc_new 147; export TE_DAY=2026-11-29; lc
 chk "learncheck: a weekend with no session exits 0 quietly (no push, no files)" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
 lc_new 148; lc_good; export TE_DRY=1; rm "$IMP/$TE_DAY.verdict"; lc
 chk "learncheck: TE_DRY=1 prints, sends nothing, writes no result file" '[ "$lcrc" = 1 ] && grep -q "^\[dry\]" <<<"$lcout" && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
-lc_new 149; lc_good; lc
-chk "learncheck hypothesis: no learning-data.jsonl at all reports none recorded and does not break the PASS" '[ "$lcrc" = 0 ] && grep -q "Hypotheses: none recorded" "$IMP/learncheck-$TE_DAY.txt"'
-lc_new 150; lc_good; printf '{"day":"2026-12-02","hypothesis":"Target at tp beats 2.5R, over 10 or more fills after 2026-11-17.","hypothesis_status":"untested"}\n' > "$IMP/learning-data.jsonl"; lc
+lc_new 149; lc_good; rm "$IMP/learning-data.jsonl"; lc
+chk "learncheck row: no learning-data.jsonl at all FAILs (no structured row) and still reports none recorded" '[ "$lcrc" = 1 ] && grep -q "no structured row for 2026-12-02" <<<"$lcout" && grep -q "Hypotheses: none recorded" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 150; lc_good; lc_row 2026-12-02 "Target at tp beats 2.5R, over 10 or more fills after 2026-11-17." > "$IMP/learning-data.jsonl"; lc
 chk "learncheck hypothesis: one untested hypothesis is reported open with its day and horizon, in the file and the push" '[ "$lcrc" = 0 ] && grep -q "1 open/untested, 0 supported, 0 rejected" "$IMP/learncheck-$TE_DAY.txt" && grep -q "Oldest open: 2026-12-02, horizon: 10 or more fills" "$IMP/learncheck-$TE_DAY.txt" && grep -q "1 open/untested" "$TE_CURL_LOG.body"'
-lc_new 151; lc_good; printf '%s\n' '{"day":"2026-11-30","hypothesis":"a","hypothesis_status":"supported"}' '{"day":"2026-12-01","hypothesis":"b","hypothesis_status":"rejected"}' '{"day":"2026-12-02","hypothesis":"c","hypothesis_status":"rejected"}' 'not json' '{"day":"2026-11-29","hypothesis":"d, within 5 fills","hypothesis_status":"new"}' > "$IMP/learning-data.jsonl"; lc
+lc_new 151; lc_good; { lc_row 2026-11-30 a supported; lc_row 2026-12-01 b rejected; lc_row 2026-12-02 c rejected; echo 'not json'; lc_row 2026-11-29 "d, within 5 fills" new; } > "$IMP/learning-data.jsonl"; lc
 chk "learncheck hypothesis: a supported/rejected/new mix is counted correctly and the oldest open one is named" '[ "$lcrc" = 0 ] && grep -q "1 open/untested, 1 supported, 2 rejected" "$IMP/learncheck-$TE_DAY.txt" && grep -q "Oldest open: 2026-11-29, horizon: 5 fills" "$IMP/learncheck-$TE_DAY.txt"'
 lc_new 152; lc_good; export TE_PUSH_MAX=2; echo 2 > "$TE_HOME/cron/push-count-$(date +%F)"; lc
 chk "learncheck: with the daily push cap already exhausted the PASS report is still sent" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 1 ]'
@@ -539,6 +540,34 @@ lc_new 153; lc_good; rm "$IMP/$TE_DAY.verdict"; export TE_PUSH_MAX=2; echo 2 > "
 chk "learncheck: with the daily push cap exhausted the FAIL alert is still sent" '[ "$lcrc" = 1 ] && [ "$(pushes)" = 1 ]'
 lc_new 154; export TE_PUSH_MAX=2; echo 2 > "$TE_HOME/cron/push-count-$(date +%F)"; al "some other alert"
 chk "push: an ordinary alert is still capped when the cap is used up (exemption is learncheck-only)" '[ "$(pushes)" = 0 ]'
+# 2026-12-02 round 3: the monitor must itself fail on a missing/malformed row and on a stale open hypothesis
+lc_new 160; lc_good; lc_row 2026-12-01 x supported > "$IMP/learning-data.jsonl"; lc
+chk "learncheck row: no row for the day FAILs with the distinct message and pushes" '[ "$lcrc" = 1 ] && grep -q "no structured row for 2026-12-02" <<<"$lcout" && [ "$(pushes)" = 1 ]'
+lc_new 161; lc_good; lc_row 2026-12-02 | sed 's/"code_sha":"abc1234",//' > "$IMP/learning-data.jsonl"; lc
+chk "learncheck row: a row missing code_sha FAILs naming the key" '[ "$lcrc" = 1 ] && grep -q "row for 2026-12-02 is missing keys: code_sha" <<<"$lcout"'
+lc_new 162; lc_good; echo '{"day":"2026-12-02","traded":' > "$IMP/learning-data.jsonl"; lc
+chk "learncheck row: an unparseable row for the day FAILs as not valid JSON" '[ "$lcrc" = 1 ] && grep -q "not valid JSON" <<<"$lcout"'
+lc_new 163; lc_good; lc
+chk "learncheck row: a fully valid row PASSes (positive control)" '[ "$lcrc" = 0 ] && grep -q "PASS  structured row" <<<"$lcout"'
+lc_new 164; lc_good; { lc_row 2026-11-27 "stuck, over 5 fills" untested; lc_row 2026-12-02; } > "$IMP/learning-data.jsonl"; lc
+chk "learncheck stale: an open hypothesis 3 trading days old does not fail" '[ "$lcrc" = 0 ] && ! grep -q "trading days old" <<<"$lcout"'
+# 2026-11-10 -> 2026-12-02 is 22 calendar days across three weekends but 16 trading days
+lc_new 165; lc_good; { lc_row 2026-11-10 "tp beats 2R, over 20 fills" untested; lc_row 2026-12-02; } > "$IMP/learning-data.jsonl"; lc
+chk "learncheck stale: 16 trading days old FAILs and names its day and horizon" '[ "$lcrc" = 1 ] && grep -q "2026-11-10 is 16 trading days old (limit 10), stated horizon: 20 fills" <<<"$lcout"'
+lc_new 166; lc_good; { lc_row 2026-11-10 "tp beats 2R, over 20 fills" untested; lc_row 2026-12-02; } > "$IMP/learning-data.jsonl"; TE_HYP_STALE_DAYS=99 lc
+chk "learncheck stale: TE_HYP_STALE_DAYS=99 suppresses the failure" '[ "$lcrc" = 0 ] && ! grep -q "trading days old" <<<"$lcout"'
+# 2026-11-18 -> 2026-12-02: 14 calendar days (two weekends) but only 10 trading days, not over the limit of 10
+lc_new 167; lc_good; { lc_row 2026-11-18 "h, over 5 fills" untested; lc_row 2026-12-02; } > "$IMP/learning-data.jsonl"; lc
+chk "learncheck stale: weekends are skipped (14 calendar days = 10 trading days, not over 10)" '[ "$lcrc" = 0 ] && ! grep -q "trading days old" <<<"$lcout"'
+
+# mode line: live-fill count must match te-improve.sh (dry-run rows ignored), informational only
+lc_new 170; lc_good; printf 'h\n2026-11-02,1,x,False,y\n2026-11-03,1,x,False,y\n2026-11-04,1,x,True,y\n' > "$TE_HOME/fills-opus.csv"; lc
+chk "learncheck mode: below the threshold says RECORD + PROPOSE with the count (dry run ignored) in report and push, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill 20 (currently 2)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "OFF until fill 20 (currently 2)" "$TE_CURL_LOG.body"'
+lc_new 171; lc_good; { echo h; for i in 1 2 3 4 5; do echo "2026-11-0$i,1,x,False,y"; done; echo "2026-11-09,1,x,True,y"; } > "$TE_HOME/fills-opus.csv"; TE_MIN_FILLS=5 lc
+chk "learncheck mode: at the threshold says LIVE with the count and threshold, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: LIVE - auto-deploy enabled (5 fills, threshold 5)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Mode: LIVE" "$TE_CURL_LOG.body"'
+lc_new 172; lc_good; rm "$IMP/$TE_DAY.verdict"; lc
+chk "learncheck mode: a FAILing day still carries the mode line" '[ "$lcrc" = 1 ] && grep -q "^Mode:" "$IMP/learncheck-$TE_DAY.txt"'
+
 unset TE_PUSH_MAX
 unset TE_DAY TE_DRY
 

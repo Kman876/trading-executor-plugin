@@ -225,4 +225,10 @@ new 54; closed; export FAKE_JSONL=6; rc=$(imp)
 chk "S2: row missing planned_tp_r -> retry naming it" 'retried && grep -q "missing keys planned_tp_r" <<<"$(inc)"'
 # positive control for S/S2: default row (code_sha + planned_tp_r) accepted in F
 
+# N3: an empty/headers-only fills file must still hold the cap, not fail open
+new 32; closed; export TE_DEPLOY=1 TE_MIN_FILLS=20 FAKE_EDIT=1 FAKE_TRADED=false FAKE_R=null FAKE_RESULT="none, no trade"; printf 'hdr\n' > "$TE_HOME/fills-opus.csv"
+MAIN_BEFORE=$(git -C "$T/repo" rev-parse main); rc=$(imp)   # the fixture repo is shared between cases, so compare main's sha, not its subject
+chk "N3: no fills rows at all -> cap still holds (proposed, main sha unmoved)" \
+  '[ "$rc" = 0 ] && grep -q "NOT deployed: 0 live fills" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MAIN_BEFORE" ]'
+
 if [ "$FAILS" = 0 ]; then echo "ALL IMPROVE TESTS PASS"; else echo "IMPROVE TEST FAILURES: $FAILS"; exit 1; fi

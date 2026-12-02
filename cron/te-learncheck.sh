@@ -44,9 +44,33 @@ if [ -s "$V" ]; then
   else res FAIL "RESULT says trade=$claims but fills-opus.csv says trade=$fill"; fi
 fi
 
+# 5a the structured row for the day must exist and be complete. Independent of te-improve.sh: a dead cron or aborted run leaves no row.
+ROWMSG="$("$PY" -I - "$IMP/learning-data.jsonl" "$DAY" <<'PYEOF' 2>/dev/null
+import json, sys
+need = "day traded result_r exit_reason mfe_r mae_r decision_quality hypothesis hypothesis_status sources change code_sha planned_tp_r".split()
+day = sys.argv[2]; row = None; bad = False
+try:
+    for ln in open(sys.argv[1]):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            bad = bad or day in ln
+            continue
+        if isinstance(r, dict) and r.get("day") == day:
+            row = r
+except OSError:
+    pass
+if row is None:
+    print("row for %s is not valid JSON in learning-data.jsonl" % day if bad else "no structured row for %s in learning-data.jsonl" % day)
+elif [k for k in need if k not in row]:
+    print("row for %s is missing keys: %s" % (day, ", ".join(k for k in need if k not in row)))
+PYEOF
+)"
+[ -n "$ROWMSG" ] && res FAIL "$ROWMSG" || res PASS "structured row for $DAY complete in learning-data.jsonl"
+
 # 5 hypothesis ledger (reporting only, nothing is auto-resolved): open = status new/untested/missing. Uses $PY like lib.sh's push, not whatever python3 is on PATH.
-HYP="$("$PY" -I - "$IMP/learning-data.jsonl" <<'PYEOF' 2>/dev/null
-import json, re, sys
+HYP="$("$PY" -I - "$IMP/learning-data.jsonl" "$DAY" "${TE_HYP_STALE_DAYS:-10}" <<'PYEOF' 2>/dev/null
+import datetime, json, re, sys
 rows = []
 try:
     for ln in open(sys.argv[1]):
@@ -67,9 +91,22 @@ print("Hypotheses: %d open/untested, %d supported, %d rejected so far." % (len(o
 if opn:
     h = str(opn[0]["hypothesis"]); m = re.search(r"\b(over|within)\b(.*)$", h)
     print("Oldest open: %s, horizon: %s" % (opn[0].get("day", "?"), m.group(2).strip() if m else "none stated"))
+    try:
+        a = datetime.date.fromisoformat(str(opn[0].get("day"))); b = datetime.date.fromisoformat(sys.argv[2]); lim = int(sys.argv[3])
+        age = sum((a + datetime.timedelta(i)).weekday() < 5 for i in range(1, (b - a).days + 1))  # Mon-Fri only, holidays ignored
+        if age > lim:
+            print("STALE:open hypothesis from %s is %d trading days old (limit %d), stated horizon: %s" % (a, age, lim, m.group(2).strip() if m else "none stated"))
+    except ValueError:
+        pass
 PYEOF
 )"
+STALE="$(printf '%s\n' "$HYP" | sed -n 's/^STALE://p')"; HYP="$(printf '%s\n' "$HYP" | grep -v '^STALE:')"
+[ -z "$STALE" ] || res FAIL "$STALE"
 [ -n "$HYP" ] || HYP="Hypotheses: none recorded (no learning-data.jsonl rows)."
+# mode line (informational, never a FAIL). Same count as te-improve.sh's NF= line so the two cannot disagree.
+NF=$(tail -n +2 "$FILLS" 2>/dev/null | grep -vic ',True,'); NF="${NF:-0}"; MINF="${TE_MIN_FILLS:-20}"
+if [ "$NF" -lt "$MINF" ]; then HYP="$HYP"$'\n'"Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill $MINF (currently $NF)."
+else HYP="$HYP"$'\n'"Mode: LIVE - auto-deploy enabled ($NF fills, threshold $MINF)."; fi
 [ "$BAD" = 0 ] && VERDICT=PASS || VERDICT=FAIL
 SUMMARY="learncheck $DAY $VERDICT ($BAD failing)"
 if [ "${TE_DRY:-0}" = 1 ]; then printf '[dry] %s\n%s%s\n' "$SUMMARY" "$OUT" "$HYP"; [ "$BAD" = 0 ]; exit; fi

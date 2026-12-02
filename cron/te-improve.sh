@@ -109,7 +109,7 @@ grep -q 'TRADE_MODE_DEMO = 0' executor/risk.py && grep -q 'is not DEMO (0); live
 bash tools/gate-check.sh > "$IMP/$DAY.gates" 2>&1; tail -1 "$IMP/$DAY.gates" | grep -q 'ALL OFFLINE GATES PASS' || back "gates failed; discarded $BR (see $DAY.gates)"
 grep -q '^REPLAY: worse' "$IMP/$DAY.verdict" 2>/dev/null && back "replay worse; discarded $BR"
 # "not worse" cannot tell an improvement from noise on a few trades: nothing auto-deploys until the live-fill history is big enough. The branch is kept to merge by hand.
-NF=$(tail -n +2 "$TE_HOME/fills-opus.csv" 2>/dev/null | grep -vic ',True,' || echo 0)
+NF=$(tail -n +2 "$TE_HOME/fills-opus.csv" 2>/dev/null | grep -vic ',True,'); NF=${NF:-0}   # grep -c prints 0 and exits 1 on no match: `|| echo 0` made NF "0\n0", which errored the -lt test and skipped the cap
 if [ "$NF" -lt "${TE_MIN_FILLS:-20}" ]; then git checkout -q main
   inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; exit 0; fi
 if [ "$DEPLOY" != 1 ] || [ "${TE_DRY:-0}" = 1 ]; then git checkout -q main; log "passed, not deployed (deploy=$DEPLOY dry=${TE_DRY:-0}); branch kept"; exit 0; fi
