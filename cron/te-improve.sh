@@ -9,20 +9,23 @@ IMP="$TE_HOME/improve"; mkdir -p "$IMP"; DAY="${TE_DAY:-$TODAY}"
 exec >>"$IMP/$DAY.log" 2>&1
 expired && { log "expired"; exit 0; }
 [ -f "$IMP/$DAY.done" ] && exit 0                       # hourly 08:40-16:40: first run after te-close does the work
-# hold-to-exit leaves the runner alive all day, so a live runner no longer means the day is unfinished: gate on te-close having run.
-if [ ! -f "$CRON_DIR/close-$DAY.log" ]; then [ "$(date +%H)" -ge 16 ] && { echo "$DAY improver: te-close never ran by 16:40, analysis skipped" >> "$IMP/incidents.md"; touch "$IMP/$DAY.done"; }; exit 0; fi
+# hold-to-exit leaves the runner alive all day, so a live runner no longer means the day is unfinished: wait for te-close until 16:00, then analyse anyway.
+NOCLOSE=0; if [ ! -f "$CRON_DIR/close-$DAY.log" ]; then [ "$(date +%H)" -ge 16 ] || exit 0; NOCLOSE=1; fi
 touch "$IMP/$DAY.done"
 DEPLOY="${TE_DEPLOY:-$([ "$(date +%u)" = 5 ] && echo 0 || echo 1)}"
 cd "$PLUG" || exit 1
 inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
+[ "$NOCLOSE" = 1 ] && inc "te-close never ran by 16:00; $DAY analysed without it"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { inc "dirty worktree, skipped"; exit 0; }
 git checkout -q main || { inc "checkout main failed"; exit 0; }
 BASE="$(git rev-parse HEAD)"; BR="auto/$DAY"
 git checkout -q -B "$BR"
 P="$(sed -e "s|{{DAY}}|$DAY|g" -e "s|{{DEPLOY}}|$DEPLOY|g" -e "s|{{IMP}}|$IMP|g" -e "s|{{BRANCH}}|$BR|g" cron/improve-prompt.md)"
 log "== improver $DAY deploy=$DEPLOY base=${BASE:0:12}"
+LB=$(stat -c %s "$IMP/learnings.md" 2>/dev/null || echo 0)   # learnings.md survives the branch discard: only text appended after this point counts
+OUT="$(mktemp)"; trap 'rm -f "$OUT"' EXIT
 timeout 5400 "$CLAUDE_BIN" -p "$P" --model "${TE_IMPROVE_MODEL:-claude-opus-5-5}" --permission-mode acceptEdits \
-  --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null; RC=$?; log "claude rc=$RC"
+  --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null 2>&1 | tee "$OUT"; RC=${PIPESTATUS[0]}; log "claude rc=$RC"
 back() { git checkout -q -f main; inc "$1"; exit 0; }
 retry() {                                               # a lost or lazy agent must not burn the day: retry at the next hourly slot, 3 tries max
   git checkout -q -f main 2>/dev/null
@@ -31,10 +34,47 @@ retry() {                                               # a lost or lazy agent m
   else inc "$1 (attempt $N), giving up today"; fi
   exit 0
 }
-[ "$RC" != 0 ] && retry "claude rc=$RC"
-# The day must produce a learning whether it traded, won, lost or waited: a dated learnings.md entry and a researched source in the verdict.
-grep -q "$DAY" "$IMP/learnings.md" 2>/dev/null || retry "no dated $DAY entry in learnings.md (nothing was learned)"
-grep -qE '^RESEARCH:.*https?://' "$IMP/$DAY.verdict" 2>/dev/null || retry "verdict has no RESEARCH: line with a source URL"
+infra() {                                               # sign-in/quota/network: no retry can fix it now, so it must not burn the 3 tries; capped separately
+  git checkout -q -f main 2>/dev/null
+  I="$IMP/$DAY.infra"; N=$(cat "$I" 2>/dev/null || echo 0)
+  if [ "$N" -lt "${TE_IMPROVE_INFRA_TRIES:-6}" ]; then echo $((N+1)) > "$I"; rm -f "$IMP/$DAY.done"; alert "improver $DAY: claude infra failure rc=$RC (auth/quota/network), will retry at a later slot (infra attempt $((N+1)))"
+  else inc "claude infra failure rc=$RC, $N infra attempts used, giving up today"; fi
+  exit 0
+}
+if [ "$RC" != 0 ]; then grep -qiE 'login|log in|sign.?in|expired|unauthorized|authentication|credential|quota|rate.?limit|network|could not resolve|connection refused|offline' "$OUT" && infra; retry "claude rc=$RC"; fi
+# The day must produce a learning whether it traded, won, lost or waited: a NEW dated learnings.md entry and a researched source in the verdict.
+V="$IMP/$DAY.verdict"
+[ "$(stat -c %s "$IMP/learnings.md" 2>/dev/null || echo 0)" -gt "$LB" ] && NEW="$(tail -c +$((LB+1)) "$IMP/learnings.md")" || NEW=""
+{ grep -q "$DAY" <<<"$NEW" && [ "${#NEW}" -ge 200 ] && grep -qE 'https?://' <<<"$NEW"; } || retry "no new dated $DAY learnings.md entry (>=200 chars with a source URL); nothing was learned"
+research_ok() {                                         # a real source: not none/n/a, >=40 chars, a URL that is not a placeholder host
+  local l
+  while IFS= read -r l; do
+    [ "${#l}" -ge 40 ] && ! grep -qiE '^RESEARCH:[[:space:]]*(none|n/a|nothing|skipped)\b' <<<"$l" \
+      && grep -oE 'https?://[^][ )>"]+' <<<"$l" | grep -qviE '^https?://([^/]*@)?([a-z0-9.-]*\.)?(example\.(com|org)|localhost|127\.0\.0\.1)([:/?#]|$)' && return 0
+  done < <(grep '^RESEARCH:' "$V" 2>/dev/null); return 1
+}
+research_ok || retry "verdict has no RESEARCH: line with a real source URL"
+# ground truth: the RESULT line must agree with the fills log about whether the day traded
+RL="$(grep -m1 '^RESULT:' "$V" 2>/dev/null)"
+if [ -n "$RL" ] && [ -f "$TE_HOME/fills-opus.csv" ]; then
+  NOTRADE='^RESULT:[[:space:]]*(none|no trade|no fill|no position|flat)\b'   # anchored: "none of the partials hit" is not a no-trade claim
+  if grep -q "^$DAY," "$TE_HOME/fills-opus.csv"; then grep -qiE "$NOTRADE" <<<"$RL" && retry "RESULT says no trade but fills-opus.csv has a $DAY trade"
+  else grep -qiE "$NOTRADE" <<<"$RL" || retry "RESULT claims a trade but fills-opus.csv has no $DAY row"; fi
+fi
+# prose cannot be queried: the day must also land as one structured row, so a month of days is a dataset and a hypothesis survives across nights
+python3 -I - "$IMP/learning-data.jsonl" "$DAY" <<'PYJSON' || retry "no valid $DAY row in learning-data.jsonl (the day was not recorded as data)"
+import json, sys
+need = {"day","traded","result_r","exit_reason","mfe_r","mae_r","decision_quality","hypothesis","hypothesis_status","sources","change"}
+try: lines = open(sys.argv[1]).read().splitlines()
+except OSError: sys.exit(1)
+for l in lines:
+    if not l.strip(): continue
+    try: o = json.loads(l)
+    except ValueError: continue
+    if isinstance(o, dict) and o.get("day") == sys.argv[2] and need <= set(o):
+        sys.exit(0 if isinstance(o.get("sources"), list) and o.get("decision_quality") else 1)
+sys.exit(1)
+PYJSON
 [ "$(git rev-parse --abbrev-ref HEAD)" = "$BR" ] || back "agent left branch $BR; discarded"
 git add -A >/dev/null; git diff --cached --quiet || git commit -qm "auto/$DAY: uncommitted agent edits"
 CH="$(git diff --name-only "$BASE"..HEAD)"

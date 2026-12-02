@@ -229,7 +229,7 @@ chk "review STOP is final: it clears the auto-resume marker" '[ ! -e "$TE_HOME/c
 
 new 14; printf 'MAILTO=x\n0 1 * * * echo keep\n' > "$T/fakecron"
 bash "$CRON/install_cron.sh" >/dev/null; bash "$CRON/install_cron.sh" >/dev/null
-chk "install: idempotent, 18 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure, improver, weekly report), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 18 ] && grep -q "echo keep" "$T/fakecron"'
+chk "install: idempotent, 19 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure, improver, learncheck, weekly report), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 19 ] && grep -q "echo keep" "$T/fakecron"'
 chk "install: no te.py or --orders in any crontab line" '! grep -E "te\.py|--orders" "$T/fakecron"'
 bash "$CRON/install_cron.sh" --remove >/dev/null
 chk "install --remove: only te-cron lines go" '! grep -q te-cron "$T/fakecron" && grep -q "echo keep" "$T/fakecron"'
@@ -504,5 +504,29 @@ pkill -f "$T/bin/fakepy" 2>/dev/null; unset FAKE_PREFLIGHT_RC
 new 129
 chk "wan: the router having internet means no override and no change to the PS4" '[ "$(TE_WAN_ROUTER_OK=1 TE_WAN_APPLY=0 bash "$CRON/te-wan.sh" 2>&1 | tail -1)" = WAN_ROUTER ]'
 chk "wan: a dead router decides to fail over to the laptop tether" '[ "$(TE_WAN_ROUTER_OK=0 TE_WAN_APPLY=0 bash "$CRON/te-wan.sh" 2>&1 | tail -1)" = WAN_TETHER ]'
+
+# 2026-12-02: the improver skipped days silently; te-learncheck.sh is the independent daily check (pushes pass or fail)
+lc_new() { pnew "$1"; printf 'WA_TO=1234567890@s.whatsapp.net\n' > "$TE_HOME/notify"; unset TE_DAY; export TE_DAY=2026-12-02; IMP="$TE_HOME/improve"; mkdir -p "$IMP"; }  # 2026-12-02 is a Wednesday
+lc_good() { printf 'CHANGE: none\nRESULT: none, 0.0R\nLESSON: waited\nRESEARCH: https://babypips.com/learn\n' > "$IMP/$TE_DAY.verdict"; echo "ran" > "$IMP/$TE_DAY.log"; printf '## %s (night 1)\n' "$TE_DAY" > "$IMP/learnings.md"; }
+lc() { lcout=$(bash "$CRON/te-learncheck.sh" 2>&1); lcrc=$?; }
+lc_new 140; lc_good; lc
+chk "learncheck: a fully good day PASSes and the push stub WAS called (daily notify)" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 1 ] && grep -q "PASS" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 141; lc_good; rm "$IMP/$TE_DAY.verdict"; lc
+chk "learncheck: a missing verdict FAILs, alerts and pushes" '[ "$lcrc" = 1 ] && grep -q "verdict missing" <<<"$lcout" && grep -q "learncheck" "$TE_HOME/cron/ALERTS.txt" && [ "$(pushes)" = 1 ]'
+lc_new 142; lc_good; sed -i 's|^RESEARCH:.*|RESEARCH: none, see https://example.com|' "$IMP/$TE_DAY.verdict"; lc
+chk "learncheck: RESEARCH none + example.com placeholder FAILs" '[ "$lcrc" = 1 ] && grep -q "RESEARCH" <<<"$lcout"'
+lc_new 143; lc_good; sed -i 's|^RESEARCH:.*|RESEARCH: see https://localhost/x|' "$IMP/$TE_DAY.verdict"; lc
+chk "learncheck: a localhost-only RESEARCH URL FAILs" '[ "$lcrc" = 1 ] && grep -q "no real http" <<<"$lcout"'
+lc_new 144; lc_good; rm "$IMP/$TE_DAY.log"; lc
+chk "learncheck: improver never ran FAILs with the distinct NEVER RAN message" '[ "$lcrc" = 1 ] && grep -q "NEVER RAN" <<<"$lcout"'
+lc_new 145; lc_good; : > "$IMP/$TE_DAY.log"; lc
+chk "learncheck: a zero-byte improver log FAILs as ran-but-empty, not never-ran" '[ "$lcrc" = 1 ] && grep -q "empty" <<<"$lcout" && ! grep -q "NEVER RAN" <<<"$lcout"'
+lc_new 146; lc_good; echo "2026-12-02,1,x" > "$TE_HOME/fills-opus.csv"; lc
+chk "learncheck: RESULT claims no trade but fills-opus.csv has the day FAILs" '[ "$lcrc" = 1 ] && grep -q "fills-opus" <<<"$lcout"'
+lc_new 147; export TE_DAY=2026-11-29; lc
+chk "learncheck: a weekend with no session exits 0 quietly (no push, no files)" '[ "$lcrc" = 0 ] && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
+lc_new 148; lc_good; export TE_DRY=1; rm "$IMP/$TE_DAY.verdict"; lc
+chk "learncheck: TE_DRY=1 prints, sends nothing, writes no result file" '[ "$lcrc" = 1 ] && grep -q "^\[dry\]" <<<"$lcout" && [ "$(pushes)" = 0 ] && [ ! -e "$IMP/learncheck-$TE_DAY.txt" ]'
+unset TE_DAY TE_DRY
 
 [ $FAILS = 0 ] && echo "PASS ALL" || { echo "$FAILS FAILED"; exit 1; }

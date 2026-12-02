@@ -1,0 +1,56 @@
+#!/bin/bash
+# Independent daily check that the nightly self-improver really produced something usable. Cron 17:30 Mon-Fri. Reads files only; does NOT depend on
+# te-improve.sh running (a dead cron, a sleeping laptop or an expired Claude sign-in all look like silence, and silence counts as FAIL).
+# Distinguishes "never ran" (no improve/$DAY.log) from "ran but produced nothing usable". Pushes EVERY day, pass or fail, so no message is not success.
+# Exit 0 PASS, 1 FAIL. TE_DAY=YYYY-MM-DD checks another day. TE_DRY=1 prints the outcome and sends/writes nothing.
+. "$(dirname "$0")/lib.sh"
+expired && exit 0
+DAY="${TE_DAY:-$TODAY}"; IMP="$TE_HOME/improve"; mkdir -p "$IMP"
+V="$IMP/$DAY.verdict"; L="$IMP/$DAY.log"; FILLS="$TE_HOME/fills-opus.csv"
+dow="$(date -d "$DAY" +%u)"
+# weekend with no session at all: nothing to check, stay quiet
+if [ "$dow" -ge 6 ] && [ ! -e "$CRON_DIR/close-$DAY.log" ] && [ ! -e "$L" ]; then log "learncheck $DAY: weekend, no session, nothing to check"; exit 0; fi
+exec 9>"$CRON_DIR/learncheck.lock"; flock -n 9 || exit 0
+
+BAD=0; OUT=""
+res() { OUT="$OUT$(printf '%s  %s' "$1" "$2")"$'\n'; [ "$1" = PASS ] || BAD=$((BAD+1)); }
+field() { sed -n "s/^$1:[[:space:]]*//p" "$V" 2>/dev/null | head -1; }
+
+# 1 did the improver run at all, and did it leave a log
+if [ ! -e "$L" ]; then res FAIL "improver NEVER RAN today (no improve/$DAY.log): dead cron, laptop asleep, or Claude sign-in expired"
+elif [ ! -s "$L" ]; then res FAIL "improver ran but improve/$DAY.log is empty (0 bytes)"
+else res PASS "improver log present"; fi
+
+# 2 verdict
+if [ ! -s "$V" ]; then res FAIL "verdict missing: improve/$DAY.verdict"
+else
+  for k in CHANGE RESULT LESSON; do [ -n "$(field $k)" ] && res PASS "verdict $k present" || res FAIL "verdict $k missing or empty"; done
+  R="$(field RESEARCH)"
+  urls="$(printf '%s' "$R" | grep -oE 'https?://[^][ )>"'"'"',]+' | grep -viE '^https?://([a-z0-9.-]*\.)?(example\.(com|org|net)|localhost|127\.0\.0\.1)([:/]|$)')"
+  if [ -z "$R" ]; then res FAIL "verdict RESEARCH line missing"
+  elif printf '%s' "$R" | grep -qiE '^(none|n/?a|nothing)\b'; then res FAIL "verdict RESEARCH is none/n-a, no research done"
+  elif [ -z "$urls" ]; then res FAIL "verdict RESEARCH has no real http(s) URL (placeholders rejected)"
+  else res PASS "verdict RESEARCH cites a URL"; fi
+fi
+
+# 3 learnings entry for the day
+grep -q "$DAY" "$IMP/learnings.md" 2>/dev/null && res PASS "learnings.md has an entry for $DAY" || res FAIL "learnings.md has no entry mentioning $DAY"
+
+# 4 RESULT agrees with the fills file (only meaningful when a verdict exists)
+if [ -s "$V" ]; then
+  fill=0; grep -q "^$DAY," "$FILLS" 2>/dev/null && fill=1
+  claims=1; field RESULT | grep -qiE '^(none|no trade|no fill|no position|flat)\b' && claims=0
+  if [ "$claims" = "$fill" ]; then res PASS "RESULT agrees with fills-opus.csv (trade=$fill)"
+  else res FAIL "RESULT says trade=$claims but fills-opus.csv says trade=$fill"; fi
+fi
+
+[ "$BAD" = 0 ] && VERDICT=PASS || VERDICT=FAIL
+SUMMARY="learncheck $DAY $VERDICT ($BAD failing)"
+if [ "${TE_DRY:-0}" = 1 ]; then printf '[dry] %s\n%s' "$SUMMARY" "$OUT"; [ "$BAD" = 0 ]; exit; fi
+{ printf '%s\n' "$SUMMARY"; printf '%s' "$OUT"; } | tee "$IMP/learncheck-$DAY.txt" >> "$CRON_DIR/learncheck-$DAY.log"
+cat "$IMP/learncheck-$DAY.txt"
+[ -r "$TE_HOME/notify" ] || log "learncheck: no $TE_HOME/notify, push skipped" >> "$CRON_DIR/learncheck-$DAY.log"
+FAILS3="$(printf '%s' "$OUT" | grep '^FAIL' | cut -c7- | head -3 | tr '\n' ';')"
+# every day gets a message: alert (log+ALERTS+push) on FAIL, a plain push on PASS, so silence is never mistaken for success
+if [ "$BAD" != 0 ]; then alert "$SUMMARY: $FAILS3"; else push "$SUMMARY"; fi
+[ "$BAD" = 0 ]
