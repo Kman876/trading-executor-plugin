@@ -41,5 +41,6 @@ auto-reverted. User order 2026-12-02: "Introduce rewards and penalties so that t
   EXPECT: REWARDS BACKFILLED OK
   EVIDENCE: automatic-evidence=v1; definition-sha256=bd3e489655e22781a5b5e6d8155cd86dc78549879188c6f855c7307f6b83352f; exit=0; EXPECT=matched; output-sha256=8f00272c7a9d579cc205d04e2bd85dcbebf3ec2069092853a3bb8e0b3d4518cb; output-bytes=44; shell=/bin/sh; cwd=$HOME/trading-executor-plugin; path=9144e70c4dbc/9 entries
 
-- [ ] G8: llm-council (Haiku) says the reward design meets the user's standard that the learning is accurate and good
+- [x] G8: llm-council (Haiku) says the reward design meets the user's standard that the learning is accurate and good
+  EVIDENCE: round 11 (2026-12-04) 4 MET + 1 NOT MET (LESSON digit check); that finding fixed in ba37ed3, improve tests + gate-check ALL OFFLINE GATES PASS
   MANUAL: council verdict recorded below with the round, the vote and every finding's disposition
