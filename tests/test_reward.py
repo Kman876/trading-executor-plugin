@@ -14,7 +14,7 @@ def traded(**k):
     return d
 close = lambda a, b: abs(a - b) < 1e-9
 
-check("VERSION is r5", reward.VERSION == "r5")
+check("VERSION is r6", reward.VERSION == "r6")
 # components in isolation
 s = S(traded(result_r=1.25))
 check("realized = result_r 1.25 passes through", s["components"]["realized"] == 1.25 and s["total"] == 1.25)
@@ -147,7 +147,7 @@ for h in hostile:
 check("hostile rows (mfe<result, negative mfe, string result, junk status, 1e9, nan, {}, None...) all return finite totals", ok)
 check("string result_r is not trusted: realized ABSENT", "realized" not in S(traded(result_r="2.0"))["components"])
 check("1e9 result clips to realized 3.0", S(traded(result_r=1e9, mfe_r=1e9))["components"]["realized"] == 3.0)
-check("score({}) is a dict with total; absent label is priced", S({})["version"] == "r5" and S({})["total"] == -0.75 and S({})["components"] == {"realized": 0.0, "decision": -0.75})
+check("score({}) is a dict with total; absent label is priced", S({})["version"] == "r6" and S({})["total"] == -0.75 and S({})["components"] == {"realized": 0.0, "decision": -0.75})
 check("hostile fill does not raise", S(traded(), dict(slip_pips=object(), spread_pips_live=[], spread_pips_model=None))["total"] == 0.0)
 check("deterministic and rounded to 4dp", S(real) == S(real) and round(S(real)["total"], 4) == S(real)["total"])
 
@@ -157,7 +157,7 @@ check("largest_penalty None when nothing negative", reward.largest_penalty({"rea
 
 # table / revert / policy memory
 def R(day, sha, rew, **k):
-    d = dict(day=day, code_sha=sha, reward=rew, result_r=rew, mfe_r=1.0, change="chg " + day,
+    d = dict(day=day, code_sha=sha, reward=rew, result_r=rew, mfe_r=1.0, change="chg " + day, reward_version=reward.VERSION,
              reward_components={"realized": rew, "heat": -0.1})
     d.update(k)
     return d
@@ -200,9 +200,31 @@ mix = [R("2026-11-01", "old", -2.0), R("2026-11-02", "old", -2.0), R("2026-11-03
 pmx = reward.policy_memory(mix, era="new")
 check("F1 policy_memory uses only the requested era and says what it excluded",
       "2 traded days" in pmx and "-2.00" not in pmx and "2026-11-01" not in pmx and "3 scored days from other" in pmx and "(new)" in pmx, pmx)
-check("F1 default era = latest row's sha: a newest null-sha row gives an unknown-era block, labelled",
-      "Era unknown" in reward.policy_memory(mix + [R("2026-11-06", None, -1.0)]))
-check("F1 an era with <2 rows yields nothing rather than pooling", reward.policy_memory(mix[:4] + [R("2026-11-06", "third", 0.0)]) == "")
+check("r6 default pools across shas of the same definition: 3 shas, 5 traded days, non-empty",
+      "5 traded days" in reward.policy_memory(mix) and "Pooled by measurement" in reward.policy_memory(mix))
+leg = [R("2026-11-0%d" % i, "s%d" % i, -1.0, mae_r_definition=reward.HEAT_LEGACY) for i in (1, 2, 3)]
+check("r6 legacy-definition rows are excluded from the default pool and counted",
+      reward.policy_memory(leg) == "" and "3 traded days" in reward.policy_memory(mix[:2] + leg + [R("2026-11-09", "z", 0.0)])
+      and "3 scored days from other" in reward.policy_memory(mix[:2] + leg + [R("2026-11-09", "z", 0.0)]))
+old = [dict(R("2026-11-0%d" % i, "q%d" % i, -1.0), reward_version="r5") for i in (1, 2)]
+check("r6 rows of another reward_version are not pooled by default", reward.policy_memory(old) == "")
+# scratch label
+sc = S(traded(result_r=0.2, mfe_r=0.3, decision_quality="scratch"))
+check("r6 scratch on a traded day scores ~ realized (0.2), no cap", close(sc["total"], 0.2) and "decision" not in sc["components"] or close(sc["total"], 0.2), sc)
+check("r6 scratch on a no-trade day is priced as unrecognised",
+      S(dict(day="2026-12-01", traded=False, decision_quality="scratch"))["total"] < 0)
+# first-fill rule in backfill
+import importlib.util, os, tempfile
+os.environ["TE_HOME"] = tempfile.mkdtemp(prefix="te-test-")
+_sp = importlib.util.spec_from_file_location("bf", os.path.join(os.path.dirname(__file__), "..", "scripts", "backfill-rewards.py"))
+bf = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(bf)
+open(bf.FILLS, "w").write("day,R,dry_run\n2026-12-01,0.5,False\n2026-12-01,-1.0,False\n2026-12-02,9,True\n2026-12-02,0.1,False\n")
+fb = bf.fills_by_day()
+check("r6 backfill keeps the FIRST non-dry-run fill per day", fb["2026-12-01"]["R"] == "0.5" and fb["2026-12-02"]["R"] == "0.1", fb)
+check("r6 backfill mechanical_label mirrors classify: scratch, early, unknowable on None",
+      bf.mechanical_label(0.1, 0.2) == "scratch" and bf.mechanical_label(-0.3, 0.2) == "scratch" and bf.mechanical_label(1.0, 1.0) == "early"
+      and bf.mechanical_label(None, 1.0) == "unknowable" and bf.mechanical_label(0.1, None) == "unknowable")
+
 check("policy_memory does not repeat one weakness while another is unshown", w.count("largest penalty: realized") == 1, pm2)
 
 check("policy_memory has no advice verbs", not any(w in pm.lower() for w in ("you should", "avoid ", "always ", "never ")))
@@ -220,7 +242,7 @@ check("R7 note names the label", any("correct" in n and "setup existed" in n for
 
 # R5: no-trade days (0.0) must never outrank traded days, nor be averaged into their mean
 T = lambda d, rew: R(d, "e", rew, traded=True)
-N = lambda d, rew=0.0: dict(day=d, code_sha="e", reward=rew, traded=False, result_r=None, change="sat out " + d,
+N = lambda d, rew=0.0: dict(day=d, code_sha="e", reward=rew, reward_version=reward.VERSION, traded=False, result_r=None, change="sat out " + d,
                             reward_components={"realized": 0.0, "decision": rew})
 mixed = [T("2026-12-01", -0.5), T("2026-12-02", -0.9), N("2026-12-03"), N("2026-12-04"), N("2026-12-05"), N("2026-12-06")]
 pmn = reward.policy_memory(mixed)

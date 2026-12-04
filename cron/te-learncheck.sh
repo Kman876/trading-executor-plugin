@@ -154,7 +154,7 @@ except Exception:
 FALLBACK = dict(realized="the trade lost money", giveback="profit given back after reaching 1R in profit", decision="the call itself was poor", heat="price went almost to the stop", cost="slippage and spread cost")
 words = dict(FALLBACK, **(getattr(reward, "COMPONENT_WORDS", None) or {}))
 SCALE = getattr(reward, "SCALE_WORDS", "on a scale where 0 is a flat, disciplined day, +1 is a good day and -1 is a bad one (units: R, one stop-out)")  # reward.py owns the wording; the literal is only a fallback for an older copy
-SHORT = {"no_setup": "nothing to trade, standing aside was right", "missed": "a valid setup was there and the day did not trade it"}
+SHORT = {"scratch": "a small trade that neither worked nor failed", "no_setup": "nothing to trade, standing aside was right", "missed": "a valid setup was there and the day did not trade it"}
 JUDGED = "(That call label is the trader's own opinion, not a measurement.)"  # decision_quality is self-reported, the reader must know
 def tag(dq, res):  # one plain sentence: a disciplined loss and a bad call must never read alike
     if dq == "correct":

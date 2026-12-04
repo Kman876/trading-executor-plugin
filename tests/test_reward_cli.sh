@@ -57,5 +57,15 @@ open(p, "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
 PYEOF
 $PY scripts/verify-rewards.py >/dev/null 2>&1 && no "verify-rewards accepted a hand-edited reward" || ok "verify-rewards rejects a hand-edited reward"
 
+# two fills on one day: the FIRST non-dry-run fill is scored (matches cron/te-improve.sh), not the last
+cat >> "$T/fills-opus.csv" <<'CSV'
+2026-11-17,1,159.000,158.900,stop,-1.0,0.5000,0.9500,9.0,9.0,1.0,1.6,False
+CSV
+A="$($PY scripts/te.py reward --day 2026-11-17 --json 2>&1)"
+mv "$T/fills-opus.csv" "$T/both.csv"; head -n 2 "$T/both.csv" > "$T/fills-opus.csv"
+B="$($PY scripts/te.py reward --day 2026-11-17 --json 2>&1)"; mv "$T/both.csv" "$T/fills-opus.csv"
+[ -n "$A" ] && [ "$A" = "$B" ] && ok "two-fill day scores the first fill (same as a one-fill file)" || { no "two-fill day did not score the first fill"; printf '      two: %s\n      one: %s\n' "$A" "$B"; }
+
+
 [ "$F" = 0 ] && echo "REWARD CLI OK" || echo "REWARD CLI FAILURES: $F"
 exit $([ "$F" = 0 ] && echo 0 || echo 1)

@@ -26,7 +26,11 @@ def fills_by_day():
         rows = list(csv.DictReader(open(FILLS)))
     except OSError:
         return {}
-    return {r["day"]: r for r in rows if r.get("day") and str(r.get("dry_run", "")).strip() != "True"}
+    out = {}
+    for r in rows:   # FIRST non-dry-run fill per day, matching the wrapper (cron/te-improve.sh uses f[0])
+        if r.get("day") and str(r.get("dry_run", "")).strip() != "True":
+            out.setdefault(r["day"], r)
+    return out
 
 
 def f(v):
@@ -59,7 +63,7 @@ def mechanical_label(result_r, mfe_r):
         return "late"                  # it was in profit and did not keep it
     if result_r <= -0.5:
         return "wrong_side"            # lost real money and never went in favour
-    return "unknowable"
+    return "scratch"                   # small result, never in profit: same as label-history classify()
 
 
 def row_from_fill(day, fl):

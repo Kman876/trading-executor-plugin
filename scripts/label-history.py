@@ -13,7 +13,8 @@ decision_quality (the reward.DECISION vocabulary) is derived from PRICE ONLY, fr
   early      result >= +0.25R and MAE >= 0.5R  right idea, but price went hard against it first (entered before the turn)
   late       result <  +0.25R and MFE >= 0.5R  it paid at least half an R and the profit was gone (the move was already spent)
   wrong_side result <  +0.25R, MFE < 0.5R and result <= -0.5R   price went the other way and stayed (includes every stop that never worked)
-  no_setup   a flat session with no signal, or a signal after which price did no work either way (|result| < 0.5R, MFE < 0.5R)
+  scratch    a traded day that did no work either way (|result| < 0.5R, result < +0.25R, MFE < 0.5R)
+  no_setup   a flat session with no signal
 Defence: each label is a function of three numbers measured on prices that exist at trade close (realized R, best excursion, worst excursion),
 so it needs no hindsight beyond the trade's own life and no opinion; the 0.25/0.5R cut-offs are coarse on purpose (a quarter R is about the cost of
 a spread plus slippage, half an R is half the risk taken) so labels do not flip on noise. 'missed' (a valid setup the day did not trade) cannot be
@@ -35,7 +36,7 @@ import pandas as pd
 
 from executor import shadow
 
-LABEL_VERSION = "mech-1"
+LABEL_VERSION = "mech-2"
 STRATEGY = {"cid": "174d3504", "session": "london", "pair": "USDJPY", "family": "zfade",   # = frozen ~/.trading-executor/strategy.json
             "params": {"n": 24, "k": 1.5, "er_max": 1.0, "er_n": 24, "stop": 3.0, "tgt": False, "max_trades": 2}}
 WIN_R, DEEP_R, LOSS_R = 0.25, 0.5, -0.5
@@ -47,7 +48,7 @@ def classify(result_r: float, mfe_r: float, mae_r: float) -> str:
         return "correct" if mae_r < DEEP_R else "early"
     if mfe_r >= DEEP_R:
         return "late"
-    return "wrong_side" if result_r <= LOSS_R else "no_setup"
+    return "wrong_side" if result_r <= LOSS_R else "scratch"
 
 
 def excursions(bars: pd.DataFrame, side: int, entry: float, entry_t, exit_t, reason: str, sp: float, stop_dist: float) -> tuple[float, float]:

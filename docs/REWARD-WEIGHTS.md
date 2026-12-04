@@ -26,7 +26,7 @@ The brief asked "what fraction of random entries": the data is z-fade signal ent
 
 ## Constant by constant
 
-### DECISION: correct 0, early -0.15, late -0.15, wrong_side -0.75, missed -0.40, no_setup 0
+### DECISION: correct 0, early -0.15, late -0.15, wrong_side -0.75, missed -0.40, no_setup 0, scratch 0 (r6: a traded day under +0.25R that never reached 0.5R; before r6 it was labelled no_setup and priced as unrecognised, so a +0.2R scratch scored -1.75)
 Data: the mechanical `wrong_side` label is 32.6% of signals (35.1% first-signal-per-day). Applied to this history the DECISION term averages **-0.293 per signal**
 (wrong_side alone contributes about -0.245). So on a break-even rule, a third of entries carry the -0.75 and the term is a steady drag, not a rare event. Early/late are
 10.4%/22.4%. `missed` cannot be derived from prices (never emitted), so -0.40 has no data at all.

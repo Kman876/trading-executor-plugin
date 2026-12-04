@@ -19,6 +19,8 @@ inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { inc "dirty worktree, skipped (retrying at the next hourly slot)"; exit 0; }
 git checkout -q main || { inc "checkout main failed (retrying at the next hourly slot)"; exit 0; }
 touch "$IMP/$DAY.done"
+# R7 needs the day's USDJPY minute bars in the researcher cache, or the missed-setup control is INERT; fetch them (cached files are skipped, a failure only leaves the control inert)
+timeout 300 "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import datetime, dukas; d = datetime.date.fromisoformat(sys.argv[2]); dukas.download([("USDJPY", d, "BID"), ("USDJPY", d - datetime.timedelta(days=1), "BID")])' "${TE_RESEARCHER:-$HOME/trading-researcher}" "$DAY" >/dev/null 2>&1 || inc "price cache fetch for $DAY failed: setup_existed control will be INERT"
 [ "$NOCLOSE" = 1 ] && inc "te-close never ran by 16:00; $DAY analysed without it"
 BASE="$(git rev-parse HEAD)"; BR="auto/$DAY"
 git checkout -q -B "$BR"
@@ -154,7 +156,8 @@ def check(o):
         if o[k] is not None and not num(o[k]): return "%s must be a finite number or null (got %r)" % (k, o[k])
     h = o["hypothesis"]                           # falsifiable in form: needs a number, an N-fills horizon or a date
     if h is not None and not (isinstance(h, str) and any(c.isdigit() for c in h)): return "hypothesis has no digit (no testable horizon)"
-    f = [r for r in rows if r and r[0] == day] if rows is not None else []
+    dr = rows[0].index("dry_run") if rows and "dry_run" in rows[0] else None   # dry-run fills are not trades: te.py and backfill skip them too
+    f = [r for r in rows[1:] if r and r[0] == day and (dr is None or dr >= len(r) or r[dr].strip() != "True")] if rows is not None else []
     if rows is not None:
         if o["traded"] is not bool(f): return "traded=%r disagrees with fills-opus.csv (%s a %s row)" % (o["traded"], "has" if f else "has no", day)
         if f:

@@ -59,11 +59,12 @@ check("stop-out: label wrong_side", f["decision_quality"] == "wrong_side", f["de
 # 3. a session with no signal: flat all morning -> one no_setup row, nothing traded
 idx, rows = base(0.0); extend(idx, rows, lambda ts, p: dict(open=150.0, high=150.01, low=149.99, close=150.0))
 out, pend = run(idx, rows)
+check("LABEL_VERSION mech-2", lh.LABEL_VERSION == "mech-2")
 check("no signal: exactly one no_setup row, not traded", len(out) == 1 and out[0]["decision_quality"] == "no_setup" and out[0]["traded"] is False and out[0]["kind"] == "no_signal", str(out))
 
 # 4. the label table itself, by hand
 for args, want in [((1.0, 1.2, 0.1), "correct"), ((1.0, 1.5, 0.6), "early"), ((-0.2, 1.1, 0.5), "late"),
-                   ((-1.0, 0.1, 1.0), "wrong_side"), ((0.1, 0.2, 0.3), "no_setup"), ((-0.3, 0.2, 0.4), "no_setup")]:
+                   ((-1.0, 0.1, 1.0), "wrong_side"), ((0.1, 0.2, 0.3), "scratch"), ((-0.3, 0.2, 0.4), "scratch")]:
     check(f"classify{args} -> {want}", lh.classify(*args) == want, lh.classify(*args))
 
 # 5. refuses the live learning file

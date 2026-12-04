@@ -298,7 +298,9 @@ def _reward_data():
     fills = {}
     if config.FILLS_OPUS.exists():
         with open(config.FILLS_OPUS, newline="") as fh:
-            fills = {r["day"]: r for r in csv.DictReader(fh) if r.get("day") and str(r.get("dry_run", "")).strip() != "True"}
+            for r in csv.DictReader(fh):  # first non-dry-run fill per day, matching cron/te-improve.sh cell() (f[0])
+                if r.get("day") and str(r.get("dry_run", "")).strip() != "True":
+                    fills.setdefault(r["day"], r)
     return rows, fills
 
 

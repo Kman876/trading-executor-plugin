@@ -26,6 +26,11 @@ r5 CHANGES (council round 3): R7 a no-trade day on which a setup existed (row["s
 at least as dear as `missed` WHATEVER its label (correct/early/late/no_setup all became -0.40); R5 traded and
 no-trade days are separate populations everywhere they are aggregated (see BIAS). Stored r4 rows must be re-backfilled.
 
+r6 CHANGES (council round 4): new label "scratch" (a traded day under 0.25R either way that never reached 0.5R: label-history
+classify() used to call it no_setup, which a traded day prices as unrecognised, so a +0.2R scratch scored -1.75) priced 0.0;
+policy_memory() default era pools rows by measurement definition (non-legacy mae_r_definition AND this VERSION), not by
+code_sha, because the improver commits nearly nightly and each sha had ~1 day. Stored r5 rows must be re-backfilled.
+
 BIAS (R5, read this before "fixing" it): the absolute scale is a BIAS, not a zero. A no-trade day scores exactly
 0.0, while the mechanical baseline's mean over a 297-session sample is -0.406R per session (sd 1.43), so 0.0 is NOT
 a neutral score relative to acting: sitting out beats the average trade by ~0.4R by construction, and ranking or
@@ -38,7 +43,7 @@ until a per-day advantage signal (opus vs baseline) is live for both kinds of da
 """
 import math
 
-VERSION = "r5"
+VERSION = "r6"
 
 # ---- weights: argue with them here -------------------------------------------------------------
 CLIP_TOTAL = 3.0          # a single freak day must not swing a mean built from only a handful of days
@@ -63,6 +68,7 @@ DECISION = {              # judgement of the call itself, independent of the P&L
     "wrong_side": -0.75,  # traded against the move: the worst call, three times a timing slip
     "missed": -0.40,      # a valid setup was there and not traded: costlier than a slip, cheaper than a wrong call
     "no_setup": 0.0,      # nothing to trade, standing aside was right
+    "scratch": 0.0,       # a small trade that neither worked nor failed: the realized R already tells the story
     "unknowable": -0.40,  # F12: the ONLY honest way to say "I cannot classify this call": priced like missed, so it
                           # is dearer than any timing slip but cheaper than wrong_side; on a traded day it also
                           # pays no luck (see LUCK_CAPPED), so it can never be a profitable hiding place
@@ -143,6 +149,9 @@ def score(row, fill=None):
         if known and dq == "no_setup" and traded is True:
             known = False
             notes.append("decision: no_setup contradicts a trade, priced as an unrecognised label")
+        if known and dq == "scratch" and traded is not True:
+            known = False
+            notes.append("decision: scratch contradicts a no-trade day, priced as an unrecognised label")
         luck_capped = (not known) or dq in LUCK_CAPPED
         if traded is True or (traded is None and res is not None):
             if res is None:
@@ -355,19 +364,22 @@ def policy_memory(rows, limit=3, era="latest"):
     a day that reached +1.5R and gave it back says where the money actually went. So the worst list takes
     one day per distinct largest-penalty component first, and only then falls back to the raw ordering.
 
-    F1: eras are never pooled (7f8d75b changed what mae_r means). Only rows whose code_sha equals `era` are
-    used; the default "latest" is the sha of the newest scored row (None = the unknown era). Excluded rows are
-    counted in the text, and an unknown-era block says it may not be comparable.
+    F1: rows of different measurement definitions are never pooled (7f8d75b changed what mae_r means). The default
+    era "latest" pools every scored row of this VERSION whose mae_r_definition is not HEAT_LEGACY, whatever its
+    code_sha (the improver commits nearly nightly, so per-sha eras held ~1 day and the block was always empty).
+    era=<sha> restricts to that code_sha (None = unknown sha). Excluded rows are counted in the text.
     """
     allsc = sorted((r for r in rows or [] if isinstance(r, dict) and _num(r.get("reward")) is not None),
                    key=lambda r: (_day(r), _num(r["reward"])))
     # R5: traded and no-trade days are different populations (see BIAS); only traded days are ranked
     if not allsc:
         return ""
-    if era == "latest":
-        era = allsc[-1].get("code_sha")
-    era = era if isinstance(era, str) and era else None
-    inera = [r for r in allsc if (r.get("code_sha") or None) == era]
+    pooled = era == "latest"
+    if pooled:
+        inera = [r for r in allsc if r.get("mae_r_definition") != HEAT_LEGACY and r.get("reward_version") == VERSION]
+    else:
+        era = era if isinstance(era, str) and era else None
+        inera = [r for r in allsc if (r.get("code_sha") or None) == era]
     sc = sorted((r for r in inera if _traded(r)), key=lambda r: (_num(r["reward"]), _day(r)))
     nt = [r for r in inera if not _traded(r)]
     if len(sc) < 2:
@@ -392,7 +404,9 @@ def policy_memory(rows, limit=3, era="latest"):
             worst.append(r)
     best = [r for r in reversed(sc[-n:]) if r not in worst]
     out = ["Drawn from %d traded days: this account's own measured results." % len(sc)]
-    if era is None:
+    if pooled:
+        out.append("Pooled by measurement definition (%s scoring, legacy mae_r excluded), across code versions." % VERSION)
+    elif era is None:
         out.append("Era unknown (no code_sha recorded): these days may not be comparable with each other.")
     else:
         out.append("Same code version only (%s)." % era)
