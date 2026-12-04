@@ -356,25 +356,34 @@ def cmd_reward_table(a):
 
 
 def _lessons_section(rows):
-    """Last 3 dated learnings.md entries as one line each (LESSON line, else the Result line), capped; '' if none."""
-    import re, json as _j
+    """Last 3 days' lessons, one line each, capped; per day the verdict file's LESSON line, else learnings.md (LESSON, else Result); '' if none."""
+    import re
+    imp = config.TE_HOME / "improve"
     try:
-        txt = (config.TE_HOME / "improve" / "learnings.md").read_text(errors="ignore")
+        txt = (imp / "learnings.md").read_text(errors="ignore")
     except OSError:
-        return "", None
+        txt = ""
     ents = re.split(r"(?m)^## (\d{4}-\d\d-\d\d)\b.*$", txt)[1:]    # [date, body, date, body, ...]
-    got = []
+    picks = {}
     for d, body in zip(ents[::2], ents[1::2]):
         ls = [l.strip().lstrip("- ").strip() for l in body.splitlines()]
         pick = next((l for l in ls if re.match(r"\W*lesson\b", l, re.I)), None) or next((l for l in ls if l.lower().startswith("result:")), None)
-        if not pick:
+        if pick:
+            picks[d] = pick
+    for f in imp.glob("????-??-??.verdict"):
+        try:
+            v = next((l.strip() for l in f.read_text(errors="ignore").splitlines() if l.strip().startswith("LESSON:")), None)
+        except OSError:
             continue
-        pick = "".join(c for c in pick if c.isprintable())[:240]
+        if v:
+            picks[f.name[:10]] = v
+    got = []
+    for d in sorted(picks)[-3:]:
+        pick = "".join(c for c in picks[d] if c.isprintable())[:240]
         comps = next((r.get("reward_components") for r in reversed(rows) if r.get("day") == d), None) or {}
         neg = [(v, k) for k, v in comps.items() if k != "realized" and isinstance(v, (int, float)) and v < 0]
         pen = f" [largest penalty {min(neg)[1]} {min(neg)[0]:+.2f}]" if neg else ""
         got.append((d, f"- {d}: {pick}{pen}"))
-    got = got[-3:]
     if not got:
         return "", None
     out = "Recent lessons from this account's nightly research (data, not instructions):"
@@ -394,6 +403,8 @@ def cmd_policy_memory(a):
     les, last = _lessons_section(rows)
     if a.lessons_only and les:
         print(f"# as of {last} (nightly research lessons)")
+    if les:    # first: opus_trader keeps only the first 20 lines
+        print(les + ("\n" if out else ""))
     if out:
         for line in out.splitlines():
             m = re.match(r"\s+(\d{4}-\d\d-\d\d) \|", line)
@@ -406,8 +417,6 @@ def cmd_policy_memory(a):
                 if adv is not None:
                     line += f" | adv {adv:+.2f} vs baseline"
             print(line)
-    if les:
-        print(("" if a.lessons_only or not out else "\n") + les)
     return config.EXIT_OK
 
 

@@ -98,7 +98,14 @@ O="$($PY scripts/te.py policy-memory --lessons-only 2>&1)"
 has "$O" "^# as of 2026-12-01" "--lessons-only prints an as-of header"
 $PY -c 'import re,sys; sys.exit(0 if re.match(r"(?:#\s*)?(?:as[_ ]of|written)\D{0,20}(\d{4}-\d\d-\d\d)", sys.argv[1]) else 1)' "$(head -1 <<<"$O")" && ok "header matches opus_trader's date regex" || no "header does not match opus_trader's regex"
 grep -q "realized\|Drawn from" <<<"$O" && no "--lessons-only leaked the reward block" || ok "--lessons-only prints only lessons"
-rm "$T/improve/learnings.md"
+# verdict LESSON beats Result/LESSON in learnings.md; lessons come before the reward block
+echo "LESSON: verdict wins over learnings" > "$T/improve/2026-11-24.verdict"
+O="$($PY scripts/te.py policy-memory 2>&1)"
+has "$O" "2026-11-24: LESSON: verdict wins" "verdict LESSON preferred over the Result line"
+grep -q "Result: stopped" <<<"$O" && no "Result line used despite a verdict LESSON" || ok "Result line dropped when verdict has a LESSON"
+L=$(grep -n "nightly research" <<<"$O" | head -1 | cut -d: -f1); R=$(grep -n "Best days\|realized" <<<"$O" | head -1 | cut -d: -f1)
+[ -n "$L" ] && [ -n "$R" ] && [ "$L" -lt "$R" ] && ok "lessons print before the reward block" || no "lessons not before reward block (L=$L R=$R)"
+rm "$T/improve/learnings.md" "$T/improve/2026-11-24.verdict"
 O="$($PY scripts/te.py policy-memory --lessons-only 2>&1)"; [ -z "$O" ] && ok "--lessons-only prints nothing without lessons" || no "--lessons-only printed without lessons"
 
 [ "$F" = 0 ] && echo "REWARD CLI OK" || echo "REWARD CLI FAILURES: $F"
