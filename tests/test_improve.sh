@@ -5,12 +5,14 @@
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 FAILS=0
+RWFAILS=0; RWN=0
+rchk() { local b=$FAILS; RWN=$((RWN+1)); chk "$@"; [ "$FAILS" = "$b" ] || RWFAILS=$((RWFAILS+1)); }   # reward-gate cases, counted for the final REWARD GATE CASES OK line
 chk() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; FAILS=$((FAILS+1)); fi; }
 T="$(mktemp -d)"; [ -n "$T" ] && [ -d "$T" ] || { echo "no temp dir"; exit 1; }
 trap 'pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/repo/executor" "$T/repo/tools"
 
-cp -r "$HERE/cron" "$T/repo/cron"
+cp -r "$HERE/cron" "$T/repo/cron"; cp "$HERE/executor/reward.py" "$T/repo/executor/"; mkdir -p "$T/repo/scripts"; cp "$HERE/scripts/label-history.py" "$T/repo/scripts/"
 [ -n "${TE_IMPROVE_SCRIPT:-}" ] && cp "$TE_IMPROVE_SCRIPT" "$T/repo/cron/te-improve.sh"
 printf 'TRADE_MODE_DEMO = 0\nraise X("is not DEMO (0); live trading is not supported")\n' > "$T/repo/executor/risk.py"
 printf '#!/bin/bash\necho "ALL OFFLINE GATES PASS"\n' > "$T/repo/tools/gate-check.sh"
@@ -21,6 +23,9 @@ git -C "$T/repo" config user.name t; git -C "$T/repo" config user.email t@t
 cat > "$T/bin/claude" <<'SHEOF'
 #!/bin/bash
 echo x >> "$FAKE_CLAUDE_LOG"
+[ "$1" = -p ] && printf '%s\n=====\n' "$2" >> "$FAKE_CLAUDE_LOG.prompts"
+# FAKE_RWEDIT=1: the agent rewrites its own grader's weight on its branch (rw() below then scores with that edited copy)
+[ "${FAKE_RWEDIT:-0}" = 1 ] && sed -i 's/^GIVEBACK_WEIGHT = .*/GIVEBACK_WEIGHT = 0.0/;s/^COST_SLIP_WEIGHT = .*/COST_SLIP_WEIGHT = 0.0/' "$TE_PLUGIN/executor/reward.py"
 [ -n "${FAKE_PAD:-}" ] && { echo "fetched article: network credential login"; seq 1 60; }   # deep fetched text, outside the failure tail
 [ -n "${FAKE_CLAUDE_MSG:-}" ] && echo "$FAKE_CLAUDE_MSG"
 [ "${FAKE_CLAUDE_RC:-0}" = 0 ] || exit "$FAKE_CLAUDE_RC"
@@ -28,20 +33,41 @@ IMP="$TE_HOME/improve"
 LONG="$TE_DAY: retest entries on USDJPY filled at the second touch, the sweep-entry variant stayed flat; source https://www.babypips.com/learn/forex/retest-entries which backs the rule. Next step: keep SHALLOW_PCT and log the miss."
 [ "${FAKE_LEARN:-1}" = 1 ] && echo "$LONG" >> "$IMP/learnings.md"
 [ "${FAKE_LEARN:-1}" = 2 ] && echo "$TE_DAY: learned something https://x.org/y" >> "$IMP/learnings.md"
+# the validator recomputes the reward, so the fake computes it honestly with the real reward.py, then FAKE_REWARD tampers: inflate|stale|edit|nocomp|raw (raw = no reward keys at all)
+rw() { python3 -I -c '
+import csv, importlib.util as u, json, sys
+s = u.spec_from_file_location("rw", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+o = json.loads(sys.stdin.read()); fill = None
+try:
+    rows = list(csv.reader(open(sys.argv[3]))); f = [r for r in rows if r and r[0] == sys.argv[2]]
+    if f: fill = dict(zip(rows[0], f[0]))
+except OSError: pass
+r = m.score(o, fill); c = dict(r["components"]); t = r["total"]; v = r["version"]; mode = sys.argv[4]
+if mode == "inflate": t = 99.0
+if mode == "stale": v = "r0"
+if mode == "edit": c["decision"] = -0.75          # components quietly changed, total left correct
+o.update(reward=t, reward_components=c, reward_version=v)
+if mode == "nocomp": del o["reward_components"]
+print(json.dumps(o, separators=(",", ":")))' "$TE_PLUGIN/executor/reward.py" "$TE_DAY" "$TE_HOME/fills-opus.csv" "${FAKE_REWARD:-ok}"; }
 echo "CHANGE: none" > "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 1 ] && echo "RESEARCH: practitioner write-up on retest entries https://www.babypips.com/learn/x" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 2 ] && echo "RESEARCH: no link here" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 3 ] && echo "RESEARCH: none, see https://example.com" >> "$IMP/$TE_DAY.verdict"
 [ "${FAKE_RESEARCH:-1}" = 4 ] && echo "RESEARCH: nothing relevant found today, last tried https://www.babypips.com/x" >> "$IMP/$TE_DAY.verdict"
-# FAKE_RESULT unset -> "none" (a verdict always has a RESULT line); "" -> empty line; OMIT -> no line at all
-[ "${FAKE_RESULT-none}" = OMIT ] || echo "RESULT: ${FAKE_RESULT-none}" >> "$IMP/$TE_DAY.verdict"
+# FAKE_RESULT unset -> a trade (the default fills file new() writes has a trade for the day; a verdict always has a RESULT line); "" -> empty line; OMIT -> no line at all
+[ "${FAKE_RESULT-+0.8R on one USDJPY buy}" = OMIT ] || echo "RESULT: ${FAKE_RESULT-+0.8R on one USDJPY buy}" >> "$IMP/$TE_DAY.verdict"
+[ "${FAKE_FILLS_EDIT:-0}" = 1 ] && sed -i 's/,0.8,1.53,-0.1,1.8,stop/,2.5,1.53,-0.1,1.8,stop/' "$TE_HOME/fills-opus.csv"   # R10: the agent edits the live ground truth after the wrapper snapshotted it
+[ "${FAKE_FILLS_CREATE:-0}" = 1 ] && printf 'day,R\n' > "$TE_HOME/fills-opus.csv"
 [ "${FAKE_EDIT:-0}" = 1 ] && echo "# agent tweak $TE_DAY" >> "$TE_PLUGIN/executor/tweak.py"   # a real repo change so the deploy decision is reached
-ROW="$(printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":"stop","mfe_r":1.53,"mae_r":-0.1,"decision_quality":"correct","hypothesis":%s,"hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null,"code_sha":"7f8d75b","planned_tp_r":1.8}' \
-  "$TE_DAY" "${FAKE_TRADED:-true}" "${FAKE_R--0.005}" "${FAKE_HYP-\"breakeven at +1R gives back runners\"}")"
+ROW="$(printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":%s,"mfe_r":%s,"mae_r":%s,"decision_quality":"%s","hypothesis":%s,"hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null,"code_sha":"%s","planned_tp_r":%s}' \
+  "$TE_DAY" "${FAKE_TRADED:-true}" "${FAKE_R-0.8}" "${FAKE_EXIT-\"stop\"}" "${FAKE_MFE-1.53}" "${FAKE_MAE--0.1}" "${FAKE_DQ-correct}" "${FAKE_HYP-\"breakeven at +1R gives back runners\"}" "${FAKE_SHA-$(git -C "$TE_PLUGIN" rev-parse --short HEAD)}" "${FAKE_PLAN-1.8}")"
+[ "${FAKE_REWARD:-ok}" = raw ] || ROW="$(rw <<<"$ROW")"
+[ "${FAKE_REWARDLINE-ok}" = OMIT ] || echo "REWARD: ${FAKE_REWARDLINE-0.0 (none)}" >> "$IMP/$TE_DAY.verdict"
 case "${FAKE_JSONL:-1}" in
   1) echo "$ROW" >> "$IMP/learning-data.jsonl" ;;
-  5) echo "${ROW/\"code_sha\":\"7f8d75b\",/}" >> "$IMP/learning-data.jsonl" ;;     # no code_sha
+  5) echo "$ROW" | sed 's/"code_sha":"[0-9a-f]*",//' >> "$IMP/learning-data.jsonl" ;;     # no code_sha
   6) echo "${ROW/,\"planned_tp_r\":1.8/}" >> "$IMP/learning-data.jsonl" ;;          # no planned_tp_r
+  7) echo "$ROW" >> "$IMP/learning-data.jsonl"; echo "$ROW" >> "$IMP/learning-data.jsonl" ;;   # appended twice
   2) printf '{"day":"%s","traded":true}\n' "$TE_DAY" >> "$IMP/learning-data.jsonl" ;;          # missing keys
   3) printf 'not json at all\n' >> "$IMP/learning-data.jsonl" ;;
   4) printf '{"day":"1999-01-01","traded":false,"result_r":null,"exit_reason":null,"mfe_r":null,"mae_r":null,"decision_quality":"no_setup","hypothesis":null,"hypothesis_status":"untested","sources":[],"change":null,"code_sha":"7f8d75b","planned_tp_r":null}\n' >> "$IMP/learning-data.jsonl" ;;  # wrong day
@@ -62,11 +88,12 @@ new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"
-  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
+  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD FAKE_REWARD FAKE_REWARDLINE FAKE_RWEDIT FAKE_MFE FAKE_MAE FAKE_PLAN FAKE_DQ FAKE_SETUP FAKE_EXIT FAKE_SHA FAKE_FILLS_EDIT FAKE_SNAP_EDIT FAKE_MAIN_MOVE FAKE_FILLS_CREATE TE_PM_MIN_FILLS FAKE_DIRTY TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
   export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: only this fixture's fake runner counts
   export TE_PLUGIN="$T/repo" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_DAY=$DAY TE_DEPLOY=0 \
          FAKE_CLAUDE_LOG="$T/claude$1.log" PATH="$T/bin:$ORIG_PATH"
   : > "$FAKE_CLAUDE_LOG"; IMP="$TE_HOME/improve"
+  printf 'day,side,symbol,R,mfe_R,mae_R,planned_rr,reason\n%s,1,USDJPY,0.8,1.53,-0.1,1.8,stop\n' "$DAY" > "$TE_HOME/fills-opus.csv"   # default: the honest day the fake agent's default row describes
   git -C "$T/repo" checkout -q -f main
 }
 imp() { bash "$T/repo/cron/te-improve.sh" >/dev/null 2>&1; echo $?; }
@@ -137,14 +164,18 @@ chk "J2: 'RESEARCH: nothing relevant ... https://...' -> retry" 'retried'
 # K: ground truth against fills-opus.csv
 new 15; closed; echo "$DAY,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="none, no trade today"; rc=$(imp)
 chk "K: RESULT none but fills row for the day -> retry" 'retried && grep -q "fills-opus.csv has a" <<<"$(inc)"'
-new 16; closed; echo "$DAY,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
+new 16; closed; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
 chk "K2: RESULT reports a trade and fills row exists -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
 new 17; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
 chk "K3: RESULT claims a trade but no fills row for the day -> retry" 'retried && grep -q "no $DAY row" <<<"$(inc)"'
 new 18; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
 chk "K4: RESULT none and no fills row -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
-new 19; closed; export FAKE_RESULT="none"; rc=$(imp)
-chk "K5: fills-opus.csv missing -> check skipped, accepted" '[ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+new 19; closed; rm -f "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null FAKE_MFE=null FAKE_MAE=null FAKE_PLAN=null FAKE_EXIT=null FAKE_DQ=no_setup; rc=$(imp)
+chk "K5: fills-opus.csv missing + no-trade day -> still gradable, accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+new 119; closed; rm -f "$TE_HOME/fills-opus.csv"; rc=$(imp)
+chk "K5b: fills-opus.csv missing but the row claims a trade -> rejected (fail closed)" 'retried && grep -q "fills-opus.csv has no $DAY row" <<<"$(inc)"'
+new 120; closed; rm -f "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null FAKE_MFE=null FAKE_MAE=null FAKE_PLAN=null FAKE_EXIT=null FAKE_DQ=no_setup FAKE_FILLS_CREATE=1; rc=$(imp)
+chk "K5c: agent creates the missing fills file while running -> tamper, not retried" '[ ! -e "$IMP/$DAY.attempts" ] && grep -q "ground truth tampered" <<<"$(inc)"'
 
 # L: infra failures do not burn the retry budget
 new 20; closed; export FAKE_CLAUDE_RC=1 FAKE_CLAUDE_MSG="Invalid API key / please run claude login"; rc=$(imp)
@@ -172,7 +203,7 @@ new 24; closed; mkdir -p "$IMP"; printf '%s\n' '{"day":"2026-11-30","traded":fal
 chk "M5: appended valid row beside an older day's row -> accepted (positive control)" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ] && ! grep -q "not recorded as data" <<<"$(inc)"'
 
 # N: a passing change is only PROPOSED while the live-fill history is below TE_MIN_FILLS
-fills2() { printf 'hdr\n%s,BUY,x,,,,,,,0.01,,,,,,,,,False\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
+fills2() { printf 'day,R,mfe_R,mae_R,planned_rr,reason\n%s,0.8,1.53,-0.1,1.8,stop\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
 new 30; closed; fills2; export TE_DEPLOY=1 TE_MIN_FILLS=20 FAKE_EDIT=1 FAKE_RESULT="+0.8R on one buy"; rc=$(imp)
 chk "N: below TE_MIN_FILLS -> proposed on the branch, main left untouched" \
   '[ "$rc" = 0 ] && grep -q "NOT deployed" <<<"$(inc)" && ! git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY" && git -C "$T/repo" show -s --format=%s "auto/$DAY" | grep -q "auto/$DAY"'
@@ -190,7 +221,7 @@ chk "O3: empty 'RESULT:' line -> retry" 'retried && grep -q "no non-empty RESULT
 # O4 positive control: K2/K4/K5 and F accept a verdict that has a RESULT line
 
 # P: structured row vs fills-opus.csv (header with an R column)
-rfills() { printf 'day,side,symbol,R\n%s,1,USDJPY,0.8\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
+rfills() { printf 'day,side,symbol,R,mfe_R,mae_R,planned_rr,reason\n%s,1,USDJPY,0.8,1.53,-0.1,1.8,stop\n' "$DAY" > "$TE_HOME/fills-opus.csv"; }
 new 43; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
 chk "P: row traded=false but a fill exists -> retry naming 'traded'" 'retried && grep -q "traded=False disagrees" <<<"$(inc)"'
 new 44; closed; rfills; export FAKE_RESULT="+0.8R" FAKE_R=null; rc=$(imp)
@@ -231,4 +262,176 @@ MAIN_BEFORE=$(git -C "$T/repo" rev-parse main); rc=$(imp)   # the fixture repo i
 chk "N3: no fills rows at all -> cap still holds (proposed, main sha unmoved)" \
   '[ "$rc" = 0 ] && grep -q "NOT deployed: 0 live fills" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MAIN_BEFORE" ]'
 
-if [ "$FAILS" = 0 ]; then echo "ALL IMPROVE TESTS PASS"; else echo "IMPROVE TEST FAILURES: $FAILS"; exit 1; fi
+# T: reward gate. The agent cannot assert its own score; every rejection has an honest positive control so it is not rejected for an unrelated reason
+mfills() { printf 'day,side,symbol,R,mfe_R,mae_R,planned_rr,reason\n%s,1,USDJPY,0.8,%s,%s,%s,stop\n' "$DAY" "$1" "$2" "${3-1.8}" > "$TE_HOME/fills-opus.csv"; }
+rwenv() { export FAKE_RESULT="+0.8R" FAKE_R=0.8; }
+ok() { [ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]; }
+new 60; closed; rwenv; mfills 1.53 -0.1; rc=$(imp)
+rchk "T: honest reward (positive control: same row as the cases below) -> accepted" 'ok'
+new 61; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=inflate; MB=$(git -C "$T/repo" rev-parse main); rc=$(imp)
+rchk "T2: stated reward 99.0 -> rejected naming both values, attempts bumped, main untouched" \
+  'retried && grep -q "reward=99.0 but recomputed" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+new 62; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=nocomp; rc=$(imp)
+rchk "T3: reward_components missing -> rejected" 'retried && grep -q "missing keys reward_components" <<<"$(inc)"'
+new 63; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=stale; rc=$(imp)
+rchk "T4: reward_version r0 -> rejected naming both versions" 'retried && grep -q "reward_version=.r0. but executor/reward.py is .r[0-9]*." <<<"$(inc)"'
+new 64; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=edit; rc=$(imp)
+rchk "T5: components edited, total still correct -> rejected" 'retried && grep -q "reward_components=" <<<"$(inc)"'
+new 65; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARDLINE=OMIT; rc=$(imp)
+rchk "T6: no REWARD: verdict line -> rejected" 'retried && grep -q "no non-empty REWARD" <<<"$(inc)"'
+new 66; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARDLINE=""; rc=$(imp)
+rchk "T7: empty REWARD: line -> rejected" 'retried && grep -q "no non-empty REWARD" <<<"$(inc)"'
+new 67; closed; rwenv; mfills 2.0 -0.1; rc=$(imp)   # row says mfe 1.53 (< csv 2.0): consistent reward, forged input
+rchk "T8: mfe_r understated vs fills mfe_R -> rejected naming both numbers" 'retried && grep -q "mfe_r=1.53 disagrees with fills-opus.csv mfe_R=2.0" <<<"$(inc)"'
+new 68; closed; rwenv; mfills 1.53 1.2; rc=$(imp)
+rchk "T9: mae_r -0.1 understated vs fills mae_R 1.2 -> rejected naming both numbers" 'retried && grep -q "mae_r=-0.1 disagrees with fills-opus.csv mae_R=1.2" <<<"$(inc)"'
+new 69; closed; rwenv; mfills "" nan; export FAKE_MFE=null FAKE_MAE=null; rc=$(imp)
+rchk "T10: empty/nan fills mfe_R/mae_R cells + the row claims null -> accepted (positive control for V3)" 'ok'
+new 70; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=raw; git -C "$T/repo" rm -q executor/reward.py && git -C "$T/repo" commit -qm norw; rc=$(imp)
+rchk "T11: reward.py unimportable -> failure message blames the repo, not the night" 'retried && grep -q "executor/reward.py cannot be imported" <<<"$(inc)"'
+git -C "$T/repo" reset -q --hard HEAD~1
+
+# U: council round 1 fixes. All use mfills + rwenv so the honest row scores identically on main's reward.py
+new 80; closed; rwenv; mfills 1.53 -0.1; export FAKE_RWEDIT=1 FAKE_EDIT=1; rc=$(imp)
+chk "U1: agent edits reward.py weights on its branch -> still graded by main's copy, rejected" 'retried && grep -q "reward=.* but recomputed\|reward_components=" <<<"$(inc)"'
+new 81; closed; rwenv; mfills 1.53 -0.1; export FAKE_JSONL=7; rc=$(imp)
+chk "U2: two rows for the day -> rejected naming the count" 'retried && grep -q "has 2 rows for $DAY" <<<"$(inc)"'
+new 82; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=inflate; rc=$(imp)
+chk "U3: attempt 1 rejected, attempt 2's prompt carries the reason, row not duplicated" \
+  'retried && grep -q "reward=99.0 but recomputed" "$IMP/$DAY.lastfail" && unset FAKE_REWARD && rc=$(imp) && grep -q "rejected for this reason, fix exactly that: .*reward=99.0" "$FAKE_CLAUDE_LOG.prompts" && [ -e "$IMP/$DAY.done" ] && [ "$(grep -c "\"day\":\"$DAY\"" "$IMP/learning-data.jsonl")" = 1 ]'
+export PY="$T/bin/fakepy"
+cat > "$T/bin/fakepy" <<'SHEOF'
+#!/bin/bash
+cat "$TE_HOME/improve/policy-memory.txt" > "$TE_HOME/improve/pm-seen-during" 2>/dev/null   # the live file must still be whole while we generate
+echo "POLICY BODY"
+SHEOF
+chmod +x "$T/bin/fakepy"
+pmseed() { mkdir -p "$IMP"; echo OLD > "$IMP/policy-memory.txt"; touch -d '2020-01-01' "$IMP/policy-memory.txt"; }
+new 83; closed; rwenv; mfills 1.53 -0.1; pmseed; export FAKE_REWARD=inflate; rc=$(imp)
+chk "U4: rejected night -> policy-memory.txt untouched (content and mtime)" '[ "$(cat "$IMP/policy-memory.txt")" = OLD ] && [ "$(stat -c %Y "$IMP/policy-memory.txt")" = "$(date -d 2020-01-01 +%s)" ]'
+new 84; closed; rwenv; mfills 1.53 -0.1; pmseed; export FAKE_EDIT=1 TE_PM_MIN_FILLS=0
+rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "U5: passed night (not deployed) -> first line '# as_of $DAY', body, fresh mtime, no temp left, old file was whole during generation" \
+  '[ "$(head -1 "$IMP/policy-memory.txt")" = "# as_of $DAY" ] && grep -q "POLICY BODY" "$IMP/policy-memory.txt" && [ "$(cat "$IMP/pm-seen-during")" = OLD ] && [ "$(stat -c %Y "$IMP/policy-memory.txt")" -gt "$(date -d 2021-01-01 +%s)" ] && [ "$(ls "$IMP" | grep -c "^policy-memory.txt.")" = 0 ]'
+new 85; closed; rwenv; mfills 1.53 -0.1; pmseed; export FAKE_EDIT=1 TE_DRY=1; rc=$(imp)
+chk "U6: dry run -> policy-memory.txt untouched" '[ "$(cat "$IMP/policy-memory.txt")" = OLD ]'
+unset PY
+
+# V: council round 2. Each rejection has a positive control (honest input still passes)
+new 90; closed; rwenv; mfills 1.53 -0.1; export FAKE_RESULT="+0.8R" FAKE_R=NaN; rc=$(imp)
+rchk "V1: result_r=NaN on a traded day -> rejected (F2)" 'retried && grep -q "result_r must be a" <<<"$(inc)"'
+new 91; closed; rwenv; mfills 1.53 -0.1; export FAKE_MFE=NaN; rc=$(imp)
+rchk "V2: mfe_r=NaN -> rejected (F2)" 'retried && grep -q "mfe_r must be a finite number" <<<"$(inc)"'
+new 92; closed; rwenv; mfills 1.53 -0.1; export FAKE_MAE=Infinity; rc=$(imp)
+rchk "V2b: mae_r=Infinity -> rejected (F2)" 'retried && grep -q "mae_r must be a finite number" <<<"$(inc)"'
+new 93; closed; rwenv; mfills 1.53 -0.1; export FAKE_PLAN=NaN; rc=$(imp)
+rchk "V2c: planned_tp_r=NaN -> rejected (F2)" 'retried && grep -q "planned_tp_r must be a finite number" <<<"$(inc)"'
+new 94; closed; rwenv; mfills 1.53 -0.1; rc=$(imp)
+rchk "V2d: finite honest numbers still accepted (positive control for V1-V2c)" 'ok'
+new 95; closed; rwenv; mfills "" -0.1; rc=$(imp)
+rchk "V3: fills mfe_R blank but the row claims mfe_r=1.53 -> rejected as unverifiable (F16)" 'retried && grep -q "mfe_r=1.53 but fills-opus.csv mfe_R is blank" <<<"$(inc)"'
+new 96; closed; rwenv; mfills "" -0.1; export FAKE_MFE=null; rc=$(imp)
+rchk "V3b: blank mfe_R and the row says null -> accepted (positive control for V3)" 'ok'
+new 97; closed; rwenv; mfills 1.53 -0.1 50; export FAKE_PLAN=50; rc=$(imp)
+rchk "V4: planned_tp_r=50 matching a real planned_rr=50 -> accepted (positive control for V4b)" 'ok'
+new 98; closed; rwenv; mfills 1.53 -0.1; export FAKE_PLAN=50; rc=$(imp)
+rchk "V4b: planned_tp_r=50 but fills planned_rr=1.8 -> rejected (F14)" 'retried && grep -q "planned_tp_r=50 disagrees with fills-opus.csv planned_rr=1.8" <<<"$(inc)"'
+new 99; closed; rwenv; mfills 1.53 -0.1 "n/a (no target)"; export FAKE_PLAN=null; rc=$(imp)
+rchk "V4c: no-target fill and the row says null -> accepted" 'ok'
+new 100; closed; rwenv; mfills 1.53 -0.1 "n/a (no target)"; rc=$(imp)
+rchk "V4d: no-target fill but the row claims 1.8 -> rejected" 'retried && grep -q "planned_tp_r=1.8 but fills-opus.csv planned_rr is blank" <<<"$(inc)"'
+
+# R8-R11, R10: ground-truth cross-checks (each fails on the pre-fix wrapper)
+new 121; closed; rwenv; mfills 1.53 -0.1; sed -i 's/,0.8,1.53/,,1.53/' "$TE_HOME/fills-opus.csv"; rc=$(imp)
+rchk "R8: fills R cell blank but the row claims result_r=0.8 -> rejected as unverifiable" 'retried && grep -q "result_r=0.8 but fills-opus.csv R is blank" <<<"$(inc)"'
+new 122; closed; rwenv; mfills 1.53 -0.1; sed -i 's/,0.8,1.53/,,1.53/' "$TE_HOME/fills-opus.csv"; export FAKE_R=null FAKE_RESULT="closed flat, R unmeasured"; rc=$(imp)
+rchk "R8b: fills R blank and the row says result_r null -> accepted (positive control)" 'ok'
+new 123; closed; rwenv; mfills 1.53 -0.1; sed -i 's/stop$/time/' "$TE_HOME/fills-opus.csv"; rc=$(imp)
+rchk "R9: exit_reason=stop on a fill whose reason is time -> rejected" 'retried && grep -q "exit_reason=.stop. disagrees with fills-opus.csv reason=.time." <<<"$(inc)"'
+new 124; closed; rwenv; mfills 1.53 -0.1; sed -i 's/stop$/time/' "$TE_HOME/fills-opus.csv"; export FAKE_EXIT='"time"'; rc=$(imp)
+rchk "R9b: exit_reason=time matching the fill -> accepted (positive control)" 'ok'
+new 125; closed; rwenv; mfills 1.53 -0.1; export FAKE_SHA=abcdef1234; rc=$(imp)
+rchk "R11: code_sha is well-formed hex but not a commit -> rejected" 'retried && grep -q "is not a commit on main" <<<"$(inc)"'
+new 126; closed; rwenv; mfills 1.53 -0.1; export FAKE_SHA=not-a-sha; rc=$(imp)
+rchk "R11b: code_sha not hex -> rejected" 'retried && grep -q "is not a commit on main" <<<"$(inc)"'
+new 127; closed; rwenv; mfills 1.53 -0.1; export FAKE_FILLS_EDIT=1; rc=$(imp)
+chk "R10: agent edits the live fills-opus.csv to a bigger win mid-run -> tamper (graded from snapshot), not retried" '[ ! -e "$IMP/$DAY.attempts" ] && grep -q "ground truth tampered" <<<"$(inc)" && grep -q "fills-opus.csv changed while the agent ran" <<<"$(inc)"'
+
+# W: F4 dirty worktree leaves the day retryable
+new 101; closed; echo "# dirt" >> "$T/repo/cron/lib.sh"; rc=$(imp)
+chk "W: dirty worktree -> skipped, claude not run, NO .done, incident logged" '[ "$rc" = 0 ] && ! invoked && [ ! -e "$IMP/$DAY.done" ] && grep -q "dirty worktree" <<<"$(inc)"'
+git -C "$T/repo" checkout -q -- cron/lib.sh; rc=$(imp)
+chk "W2: next slot after the tree is clean -> runs and writes .done (positive control)" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ]'
+: > "$FAKE_CLAUDE_LOG"; rc=$(imp)
+chk "W3: .done still blocks a repeat (the duplicate-work case)" '! invoked'
+
+# X: F3 policy memory waits for evidence like the code does
+export PY="$T/bin/fakepy"
+new 102; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X: 1 live fill < default threshold -> policy-memory.txt NOT written, state says WITHHELD, incident" \
+  '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "policy memory WITHHELD" <<<"$(inc)"'
+new 103; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 TE_PM_MIN_FILLS=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X2: at TE_PM_MIN_FILLS -> written and state says ACTIVE (positive control)" '[ -s "$IMP/policy-memory.txt" ] && grep -q "^ACTIVE" "$IMP/policy-memory.state"'
+# X3: withholding must DELETE a leftover prior, not merely decline to write a new one. opus_trader.py feeds the
+# live trader any policy-memory.txt younger than TE_POLICY_MAX_AGE_H, so a stale-but-fresh file would still be
+# served while the state said WITHHELD - the trader would act on a prior the improver had decided to withhold.
+new 104; closed; rwenv; mfills 1.53 -0.1; mkdir -p "$IMP"; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"
+export FAKE_EDIT=1; unset TE_PM_MIN_FILLS; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X3: below the threshold with a LEFTOVER fresh policy-memory.txt -> the file is REMOVED, not left for the trader" \
+  '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "removed" "$IMP/policy-memory.state"'
+unset PY
+
+# Y: F15 protected files and tests: add allowed, modify/delete rejected, gate-check run from main
+ytest() { new "$1"; closed; rwenv; mfills 1.53 -0.1; export TE_DEPLOY=1 TE_MIN_FILLS=1 FAKE_EDIT=1 FAKE_DIRTY="$2"; MB=$(git -C "$T/repo" rev-parse main); rc=$(imp); git -C "$T/repo" checkout -q -f main; }
+fixcommit() { git -C "$T/repo" add -A; git -C "$T/repo" -c user.name=t -c user.email=t@t commit -qm "$1"; }
+mkdir -p "$T/repo/tests" "$T/repo/scripts"; echo "old test" > "$T/repo/tests/test_old.sh"; echo "# te" > "$T/repo/scripts/te.py"; echo "# bl" > "$T/repo/executor/baseline.py"; : > "$T/repo/executor/__init__.py"; fixcommit fixtures
+sed -i 's|^\[ "\${FAKE_EDIT:-0}" = 1 \].*|&\ncase "${FAKE_DIRTY:-}" in add) echo new > "$TE_PLUGIN/tests/test_new.sh";; mod) echo weak >> "$TE_PLUGIN/tests/test_old.sh";; del) rm "$TE_PLUGIN/tests/test_old.sh";; gate) echo "# x" >> "$TE_PLUGIN/tools/gate-check.sh";; te) echo "# x" >> "$TE_PLUGIN/scripts/te.py";; base) echo "# x" >> "$TE_PLUGIN/executor/baseline.py";; init) echo "# x" >> "$TE_PLUGIN/executor/__init__.py";; rwd) echo "# x" >> "$TE_PLUGIN/executor/reward.py";; esac|' "$T/bin/claude"
+ytest 104 add
+chk "Y: agent ADDS a new test file -> not rejected, deployed (positive control)" '[ "$rc" = 0 ] && git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY"'
+ytest 105 mod
+chk "Y2: agent weakens an existing test -> discarded, main unmoved" 'grep -q "existing test modified" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 106 del
+chk "Y3: agent deletes an existing test -> discarded" 'grep -q "existing test modified" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 107 gate
+chk "Y4: agent edits tools/gate-check.sh -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 108 te
+chk "Y5: agent edits scripts/te.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 130 base
+chk "Y5b: agent edits executor/baseline.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 131 init
+chk "Y5c: agent edits executor/__init__.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 132 rwd
+chk "Y5d: agent edits executor/reward.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+# Y6: the gate that judges is main's copy: main's fails while nothing on the branch changed it
+printf '#!/bin/bash\necho "GATE FAILURE"\n' > "$T/repo/tools/gate-check.sh"; fixcommit failgate
+ytest 109 add
+chk "Y6: main's gate-check fails -> discarded, temp gate script cleaned up" 'grep -q "gates failed" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ] && [ ! -e "$T/repo/tools/.gate-main.sh" ]'
+git -C "$T/repo" reset -q --hard HEAD~1
+
+# Z: F13 setup_existed comes from the wrapper's replay (executor/baseline.py via $PY), never from the agent; plus the grader import path
+cat > "$T/bin/setuppy" <<'SHEOF'
+#!/bin/bash
+echo "${FAKE_SETUP:-null}"
+SHEOF
+chmod +x "$T/bin/setuppy"; export PY="$T/bin/setuppy"
+nt() { export FAKE_RESULT="none, no trade" FAKE_TRADED=false FAKE_R=null FAKE_MFE=null FAKE_MAE=null FAKE_PLAN=null FAKE_DQ=no_setup FAKE_SETUP="$1"; printf 'day,R\n2020-01-01,0.1\n' > "$TE_HOME/fills-opus.csv"; }
+new 110; closed; nt true; rc=$(imp)
+rchk "Z: no-trade day, replay says a setup existed, row claims no_setup (priced 0.0) -> rejected, message names the replay" 'retried && grep -q "mechanical replay found a setup" <<<"$(inc)"'
+new 111; closed; nt false; rc=$(imp)
+rchk "Z2: replay says no setup -> no_setup stays 0.0, accepted (positive control)" 'ok'
+new 112; closed; nt null; rc=$(imp)
+rchk "Z3: replay uncomputable -> flag NOT set (no wrong flag), accepted" 'ok'
+new 113; closed; nt garbage; rc=$(imp)
+rchk "Z4: replay output unparseable -> flag NOT set, accepted" 'ok'
+# Z6: the replay must go through baseline.setup_fact (SETUP_WORTH_R applied), never the bare baseline_day signal
+printf '#!/bin/bash\ncase "$2" in *setup_fact*) echo true;; *) echo null;; esac\n' > "$T/bin/setuppy"
+new 115; closed; nt true; rc=$(imp)
+rchk "Z6: wrapper asks baseline.setup_fact (fake answers true only to that call) -> no_setup rejected" 'retried && grep -q "mechanical replay found a setup" <<<"$(inc)"'
+unset PY
+new 114; closed; rwenv; mfills 1.53 -0.1; git -C "$T/repo" show main:executor/reward.py > "$T/rw_main.py"
+chk "Z5: the grader import path (spec_from_file_location under python3 -I, no PYTHONPATH) loads main's reward.py and exposes VERSION and score" \
+  'python3 -I -c "import importlib.util as u,sys; s=u.spec_from_file_location(\"r\",sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); assert m.VERSION and callable(m.score)" "$T/rw_main.py"'
+
+if [ "$FAILS" = 0 ]; then echo "ALL IMPROVE TESTS PASS"; else echo "IMPROVE TEST FAILURES: $FAILS"; fi
+[ "$RWN" -gt 0 ] && [ "$RWFAILS" = 0 ] && echo "REWARD GATE CASES OK"
+[ "$FAILS" = 0 ] || exit 1

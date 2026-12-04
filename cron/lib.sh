@@ -31,7 +31,14 @@ push() {
   [ -n "$to" ] || return 0
   n=$(cat "$CRON_DIR/push-count-$TODAY" 2>/dev/null || echo 0); [ "$n" -lt "${TE_PUSH_MAX:-5}" ] || return 0
   echo $((n+1)) > "$CRON_DIR/push-count-$TODAY"
-  body="$("$PY" -c 'import json,sys; print(json.dumps({"recipient": sys.argv[1], "message": sys.argv[2][:600]}))' "$to" "TE demo executor $(date +%H:%M) EST: $msg" 2>/dev/null)" || return 0
+  # The old hardcoded 600 silently cut the 17:30 report mid-sentence (the verdict alone is ~480 chars), so the
+  # Mode line and the revert/policy-memory safety flags fell off the end and the user never saw them. WhatsApp
+  # accepts far longer bodies, so the limit is now configurable and a cut is made VISIBLE rather than silent:
+  # a truncated safety message that LOOKS complete is worse than one that says it was cut.
+  body="$("$PY" -c 'import json,sys
+lim = int(sys.argv[3]); m = sys.argv[2]; tag = " ...[cut, see report file]"
+if len(m) > lim: m = m[:max(0, lim - len(tag))].rstrip() + tag
+print(json.dumps({"recipient": sys.argv[1], "message": m}))' "$to" "TE demo executor $(date +%H:%M) EST: $msg" "${TE_PUSH_CHARS:-3500}" 2>/dev/null)" || return 0
   resp="$(curl -s -m 8 -w ' http=%{http_code}' -X POST -H 'Content-Type: application/json' -d "$body" "$url" 2>&1)"; rc=$?
   printf '%s push rc=%s %s\n' "$(date '+%F %T')" "$rc" "$(printf '%s' "$resp" | tr -d '\n' | cut -c1-200)" >> "$CRON_DIR/push.log"   # a wrong recipient or dead bridge is visible here
   return 0

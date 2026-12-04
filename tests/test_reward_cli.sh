@@ -1,0 +1,61 @@
+#!/bin/bash
+# G3: the scored dataset can actually be queried, and the revert signal fires only when it should.
+# Hermetic: its own TE_HOME with fixture data, so the machine's real trading files are never read or written.
+cd "$(dirname "$0")/.." || exit 1
+PY=${PY:-$HOME/trading-researcher/.venv/bin/python}
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export TE_HOME="$T"; mkdir -p "$T/improve"
+F=0
+ok(){ echo "PASS  $1"; }
+no(){ echo "FAIL  $1"; F=$((F+1)); }
+has(){ grep -q "$2" <<<"$1" && ok "$3" || { no "$3"; printf '      got: %s\n' "$(head -c 400 <<<"$1")"; }; }
+
+cat > "$T/fills-opus.csv" <<'CSV'
+day,side,entry,exit,reason,R,mfe_R,mae_R,slip_pips,spread_pips_live,spread_pips_model,planned_rr,dry_run
+2026-11-17,1,159.123,159.297,target,1.6262,1.6636,0.1121,0.0,0.9,1.0,1.6,False
+2026-11-24,1,159.000,158.900,stop,-1.0,1.4000,0.9500,2.0,1.4,1.0,2.0,False
+2026-12-01,1,160.000,159.900,stop,-1.0,1.8000,0.9900,3.0,2.0,1.0,2.5,False
+CSV
+row(){ printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":%s,"mfe_r":%s,"mae_r":%s,"decision_quality":"%s","hypothesis":null,"hypothesis_status":"%s","sources":[],"change":%s,"code_sha":%s,"planned_tp_r":%s}\n' "$@"; }
+{ row 2026-11-17 true 1.6262 '"target"' 1.6636 0.1121 correct untested null '"aaa1111"' 1.6
+  row 2026-11-24 true -1.0 '"stop"' 1.4000 0.9500 late untested '"wider stop"' '"bbb2222"' 2.0
+  row 2026-12-01 true -1.0 '"stop"' 1.8000 0.9900 late supported '"wider stop"' '"bbb2222"' 2.5
+} > "$T/improve/learning-data.jsonl"
+# the rows above state no reward: score them the way the backfill does, so the CLI reads a real scored dataset
+$PY scripts/backfill-rewards.py >/dev/null 2>&1 || { echo "FAIL  backfill-rewards.py failed on the fixture"; F=$((F+1)); }
+
+O="$($PY scripts/te.py reward --day 2026-11-17 2>&1)"
+has "$O" "realized" "reward --day prints the components"
+has "$O" "1\.6262\|1\.63\|1\.6" "reward --day prints the realized R it scored"
+O="$($PY scripts/te.py reward --day 2099-01-01 2>&1)"; rc=$?
+[ "$rc" != 0 ] && ok "reward --day on a day with no row fails loudly" || no "reward --day invented a score for a day with no row"
+
+O="$($PY scripts/te.py reward-table 2>&1)"
+has "$O" "aaa1111" "reward-table lists the first code_sha"
+has "$O" "bbb2222" "reward-table lists the second code_sha"
+grep -q "aaa1111.*bbb2222\|bbb2222.*aaa1111" <<<"$(tr -d '\n' <<<"$O")" && ok "reward-table keeps the two shas apart" || no "reward-table pooled the shas"
+
+O="$($PY scripts/te.py policy-memory 2>&1)"
+has "$O" "2026-11-17\|2026-12-01" "policy-memory names a real day"
+has "$O" "not instructions\|data, not" "policy-memory frames itself as data"
+
+# bbb2222 has two losing days: below the 5-day floor it must stay silent, at a floor of 2 it must name the sha
+O="$($PY scripts/te.py revert-candidates 2>&1)"
+[ -z "$(tr -d '[:space:]' <<<"$O")" ] && ok "revert-candidates is silent below the day floor" || { no "revert-candidates named a sha on 2 days"; printf '      got: %s\n' "$O"; }
+O="$(TE_REVERT_MIN_DAYS=2 $PY scripts/te.py revert-candidates 2>&1)"
+has "$O" "bbb2222" "revert-candidates names the negative sha once the floor is met"
+has "$O" "git revert" "revert-candidates gives the command and does not act"
+grep -q "aaa1111" <<<"$O" && { no "revert-candidates named the profitable sha"; } || ok "revert-candidates leaves the profitable sha alone"
+
+# a day whose stated reward was edited by hand must not survive verification
+$PY - <<'PYEOF'
+import json, os
+p = os.environ["TE_HOME"] + "/improve/learning-data.jsonl"
+rows = [json.loads(l) for l in open(p) if l.strip()]
+rows[0]["reward"] = 99.0
+open(p, "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PYEOF
+$PY scripts/verify-rewards.py >/dev/null 2>&1 && no "verify-rewards accepted a hand-edited reward" || ok "verify-rewards rejects a hand-edited reward"
+
+[ "$F" = 0 ] && echo "REWARD CLI OK" || echo "REWARD CLI FAILURES: $F"
+exit $([ "$F" = 0 ] && echo 0 || echo 1)

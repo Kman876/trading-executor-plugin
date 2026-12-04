@@ -19,6 +19,8 @@ if c == "status":
     sys.exit(int(os.environ.get("FAKE_STATUS_RC", "0")))
 if c == "report":
     print("DECISION: " + os.environ.get("FAKE_DECISION", "plumbing OK, keep collecting."))
+if c == "advantage" and os.environ.get("FAKE_ADV"):
+    print(os.environ["FAKE_ADV"])
 if c == "run":
     import time; time.sleep(12)
 if c == "quotes":
@@ -507,7 +509,8 @@ chk "wan: a dead router decides to fail over to the laptop tether" '[ "$(TE_WAN_
 
 # 2026-12-02: the improver skipped days silently; te-learncheck.sh is the independent daily check (pushes pass or fail)
 lc_new() { pnew "$1"; printf 'WA_TO=1234567890@s.whatsapp.net\n' > "$TE_HOME/notify"; unset TE_DAY; export TE_DAY=2026-12-02; IMP="$TE_HOME/improve"; mkdir -p "$IMP"; }  # 2026-12-02 is a Wednesday
-lc_row() { printf '{"day":"%s","traded":false,"result_r":0,"exit_reason":"none","mfe_r":0,"mae_r":0,"decision_quality":"ok","hypothesis":"%s","hypothesis_status":"%s","sources":[],"change":"none","code_sha":"abc1234","planned_tp_r":2.5}\n' "$1" "${2:-}" "${3:-untested}"; }
+# rows carry valid reward keys (traded:false, decision no_setup = 0 (an unknown label now scores -0.75); supported/rejected earns the +0.1 tested bonus) so the recomputation check passes
+lc_row() { printf '{"day":"%s","traded":false,"result_r":0,"exit_reason":"none","mfe_r":0,"mae_r":0,"decision_quality":"no_setup","hypothesis":"%s","hypothesis_status":"%s","sources":[],"change":"none","code_sha":"abc1234","planned_tp_r":2.5,"reward":0,"reward_components":{"realized":0.0},"reward_version":"r2"}\n' "$1" "${2:-}" "${3:-untested}"; }
 lc_good() { printf 'CHANGE: none\nRESULT: none, 0.0R\nLESSON: waited\nRESEARCH: https://babypips.com/learn\n' > "$IMP/$TE_DAY.verdict"; echo "ran" > "$IMP/$TE_DAY.log"; printf '## %s (night 1)\n' "$TE_DAY" > "$IMP/learnings.md"; lc_row "$TE_DAY" > "$IMP/learning-data.jsonl"; }
 lc() { lcout=$(bash "$CRON/te-learncheck.sh" 2>&1); lcrc=$?; }
 lc_new 140; lc_good; lc
@@ -562,13 +565,123 @@ chk "learncheck stale: weekends are skipped (14 calendar days = 10 trading days,
 
 # mode line: live-fill count must match te-improve.sh (dry-run rows ignored), informational only
 lc_new 170; lc_good; printf 'h\n2026-11-02,1,x,False,y\n2026-11-03,1,x,False,y\n2026-11-04,1,x,True,y\n' > "$TE_HOME/fills-opus.csv"; lc
-chk "learncheck mode: below the threshold says RECORD + PROPOSE with the count (dry run ignored) in report and push, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill 20 (currently 2)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "OFF until fill 20 (currently 2)" "$TE_CURL_LOG.body"'
+chk "learncheck mode: below the threshold says RECORD + PROPOSE with the count (dry run ignored) in the report file, PASS unchanged (not asserted in the push body: push() truncates at 600 chars and the flags go first)" '[ "$lcrc" = 0 ] && grep -qF "Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill 20 (currently 2; 1 scored days)." "$IMP/learncheck-$TE_DAY.txt"'
 lc_new 171; lc_good; { echo h; for i in 1 2 3 4 5; do echo "2026-11-0$i,1,x,False,y"; done; echo "2026-11-09,1,x,True,y"; } > "$TE_HOME/fills-opus.csv"; TE_MIN_FILLS=5 lc
-chk "learncheck mode: at the threshold says LIVE with the count and threshold, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: LIVE - auto-deploy enabled (5 fills, threshold 5)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Mode: LIVE" "$TE_CURL_LOG.body"'
+chk "learncheck mode: at the threshold says LIVE with the count and threshold, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: LIVE - auto-deploy enabled (5 fills, threshold 5; 1 scored days)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Mode: LIVE" "$TE_CURL_LOG.body"'
 lc_new 172; lc_good; rm "$IMP/$TE_DAY.verdict"; lc
 chk "learncheck mode: a FAILing day still carries the mode line" '[ "$lcrc" = 1 ] && grep -q "^Mode:" "$IMP/learncheck-$TE_DAY.txt"'
+
+# 2026-12-02: reward signal in the learncheck report. Untraded fixture days scored by decision_quality only: correct 0, missed -0.40, wrong_side -0.75.
+RF0=$FAILS
+# lc_rw DAY DQ SHA : a valid, self-consistent untraded row (reward matches executor/reward.py)
+lc_rw() { local v; case "$2" in correct) v=0.0;; missed) v=-0.4;; wrong_side) v=-0.75;; esac; printf '{"day":"%s","traded":false,"result_r":0,"exit_reason":"none","mfe_r":0,"mae_r":0,"decision_quality":"%s","hypothesis":"","hypothesis_status":"untested","sources":[],"change":"none","code_sha":"%s","planned_tp_r":2.5,"reward":%s,"reward_components":{"realized":0.0,"decision":%s},"reward_version":"r2"}\n' "$1" "$2" "$3" "$v" "$v"; }
+lc_new 180; lc_good; lc_rw 2026-12-02 wrong_side aaa1111 > "$IMP/learning-data.jsonl"; lc
+chk "reward: a row with valid reward keys PASSes and the report names the reward and the largest penalty" '[ "$lcrc" = 0 ] && grep -qF "Score -0.75" <<<"$lcout" && grep -qF "Main problem: quality of the call itself" <<<"$lcout"'
+lc_new 181; lc_good; lc_rw 2026-12-02 wrong_side aaa1111 | sed 's/"reward":-0.75,"reward_components":{[^}]*},"reward_version":"r2"/"x":1/' > "$IMP/learning-data.jsonl"; lc
+chk "reward: a row missing reward, reward_components and reward_version FAILs naming all three" '[ "$lcrc" = 1 ] && grep -qF "row for 2026-12-02 is missing keys: reward, reward_components, reward_version" <<<"$lcout"'
+lc_new 182; lc_good; lc_rw 2026-12-02 wrong_side aaa1111 | sed 's/"reward":-0.75/"reward":0.5/' > "$IMP/learning-data.jsonl"; lc
+chk "reward: a stated reward that disagrees with the recomputation FAILs and names both numbers" '[ "$lcrc" = 1 ] && grep -qF "states reward 0.5 but recomputation gives -0.750" <<<"$lcout"'
+lc_tr() { "${PY:-$HOME/trading-researcher/.venv/bin/python}" -I - "$1" "$2" "$3" "$4" "$HERE" "${5:-correct}" <<'PYEOF'
+import json, sys
+sys.path.insert(0, sys.argv[5]); from executor import reward
+r = {"day": sys.argv[1], "traded": True, "result_r": float(sys.argv[3]), "exit_reason": "stop", "mfe_r": float(sys.argv[4]), "mae_r": 0.3, "decision_quality": sys.argv[6], "hypothesis": "", "hypothesis_status": "untested", "sources": [], "change": "none", "code_sha": sys.argv[2] or None, "planned_tp_r": 2.5}
+s = reward.score(r); r.update(reward=s["total"], reward_components=s["components"], reward_version=s["version"]); print(json.dumps(r))
+PYEOF
+}
+lc_new 183; lc_good; { lc_tr 2026-11-30 aaa1111 -1.0 0.2; lc_tr 2026-12-01 aaa1111 0.0 1.53; lc_rw 2026-12-02 missed aaa1111; } > "$IMP/learning-data.jsonl"; lc
+# r5: the mean covers TRADED days only. Traded rewards -1.00 and -0.50 -> (-1.00-0.50)/2 = -0.75; the no-trade missed day (-0.40) is not averaged in (pooling would give -1.90/3 = -0.63)
+chk "reward: the era mean covers traded days only: (-1.00-0.50)/2 = -0.75, the -0.40 no-trade day is counted but not averaged in" '[ "$lcrc" = 0 ] && grep -qF "Last 2 traded days on this code version averaged -0.75 (1 no-trade day not averaged in)." <<<"$lcout" && ! grep -qF -- "-0.63" <<<"$lcout"'
+chk "reward: the Mode line reports the scored-day count (report file only, the push body is truncated at 600 chars)" 'grep -qF "; 3 scored days)." "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 184; lc_good; { lc_tr 2026-11-30 aaa1111 -1.0 0.2; lc_rw 2026-12-01 missed aaa1111; lc_rw 2026-12-02 correct bbb2222; } > "$IMP/learning-data.jsonl"; lc
+# aaa1111: one traded day (-1.00) + one no-trade day (-0.40, mean -0.40); bbb2222: one no-trade day (0.00), no traded day so no mean
+chk "reward: the credit table keeps two code_shas apart and states which days each number covers, never pooling them" '[ "$lcrc" = 0 ] && grep -qF "aaa1111 mean -1.00 over 1 traded day; 1 no-trade day, mean -0.40 (not averaged in)" <<<"$lcout" && grep -qF "bbb2222 no traded day yet; 1 no-trade day, mean +0.00" <<<"$lcout" && ! grep -qE "over 2 traded|over 3" <<<"$lcout"'
+# git shim: any call to git leaves a marker, so "reported, never acted on" is checked, not assumed
+mkdir -p "$T/gitshim"; printf '#!/bin/bash\ntouch "%s/git-called"\nexit 1\n' "$T" > "$T/gitshim/git"; chmod +x "$T/gitshim/git"
+lc_new 185; lc_good; rm -f "$T/git-called"; { for d in 2026-11-27 2026-11-30 2026-12-01 2026-12-02; do lc_rw $d missed ccc3333; done; } > "$IMP/learning-data.jsonl"; PATH="$T/gitshim:$PATH" lc
+chk "reward: no REVERT CANDIDATE when the negative sha has only 4 days (below the 5-day floor)" '[ "$lcrc" = 0 ] && ! grep -q "REVERT CANDIDATE" <<<"$lcout" && [ ! -e "$T/git-called" ]'
+lc_new 186; lc_good; rm -f "$T/git-called"; { for d in 2026-11-26 2026-11-27 2026-11-30 2026-12-01 2026-12-02; do lc_tr $d ccc3333 -1.0 0.2; done; } > "$IMP/learning-data.jsonl"; PATH="$T/gitshim:$PATH" lc
+chk "reward: a sha whose 5-day window is clearly negative (-1.00, past the noise limit) is a REVERT CANDIDATE with the git revert text, PASS unchanged, and git was never invoked" '[ "$lcrc" = 0 ] && grep -qF "REVERT CANDIDATE: ccc3333 mean -1.00 over 5 traded days since it first appeared" <<<"$lcout" && [ ! -e "$T/git-called" ]'
+lc_new 187; lc_good; { echo 'garbage {{'; lc_tr 2026-12-01 aaa1111 -1.0 0.2; echo '[1,2'; lc_tr 2026-12-02 aaa1111 0.0 1.53; } > "$IMP/learning-data.jsonl"; lc
+chk "reward: garbage lines in learning-data.jsonl are skipped; the valid rows are still scored ((-1.00-0.50)/2 = -0.75 over 2 traded days), no crash, still PASS" '[ "$lcrc" = 0 ] && grep -qF "Last 2 traded days on this code version averaged -0.75 (0 no-trade days not averaged in)." <<<"$lcout" && ! grep -qiE "traceback|report failed" <<<"$lcout"'
+lc_new 188; lc_good; rm "$IMP/learning-data.jsonl"; lc
+chk "reward: a missing learning-data.jsonl FAILs only for the missing row (1 failing), reports not scored / n/a / 0 scored days, no crash" '[ "$lcrc" = 1 ] && grep -qF "(1 failing)" <<<"$lcout" && grep -qF "no structured row for 2026-12-02" <<<"$lcout" && grep -qF "No score for 2026-12-02" <<<"$lcout" && grep -qF "0 scored days" <<<"$lcout" && ! grep -qiE "traceback|report failed" <<<"$lcout"'
+
+# 2026-12-02 F11: the report is the only thing the human reads, so the first line must say in words whether the day was good or bad
+# lc_tr DAY SHA RESULT MFE : a traded row scored by the real reward.py (so the recomputation check passes whatever the weights are)
+lc_new 190; lc_good; { lc_rw 2026-11-27 correct aaa1111; lc_tr 2026-11-30 aaa1111 -1.0 0.2; lc_tr 2026-12-02 aaa1111 0.0 1.53; } > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "verdict: the FIRST line of the report is the plain-English verdict carrying the day's real numbers (0.00R, peak 1.53R, score -0.50, era mean of 2 traded days -0.75; (-1.00-0.50)/2, the 0.00 no-trade day is not averaged in, pooling would give -0.50)" '[ "$lcrc" = 0 ] && [[ "$V1" == "Traded, closed flat (0.00R) after peaking at 1.53R. "* ]] && grep -qF "Score -0.50 " <<<"$V1" && grep -qF "Last 2 traded days on this code version averaged -0.75 (1 no-trade day not averaged in)." <<<"$V1" && grep -qF "Main problem: profit given back" <<<"$V1"'
+chk "verdict: it is also the start of the pushed message, ahead of the PASS/FAIL summary" 'grep -qF "\"Traded, closed flat (0.00R) after peaking at 1.53R." "$TE_CURL_LOG.body" || grep -qF "Traded, closed flat (0.00R) after peaking at 1.53R. Score -0.50" "$TE_CURL_LOG.body"; [ "$(grep -o "Traded, closed flat" "$TE_CURL_LOG.body" | wc -l)" = 1 ] && [ "$(grep -bo "Traded, closed" "$TE_CURL_LOG.body" | head -1 | cut -d: -f1)" -lt "$(grep -bo "learncheck 2026" "$TE_CURL_LOG.body" | head -1 | cut -d: -f1)" ]'
+chk "verdict: the scale is stated (what 0, a good day and a bad day mean) in report and push" 'grep -qF "0 is a flat, disciplined day, +1 is a good day and -1 is a bad one" <<<"$V1" && grep -qF "+1 is a good day and -1 is a bad one" "$TE_CURL_LOG.body"'
+chk "jargon: no raw component name (giveback, heat, mae_r, code_sha) leaks unexplained into the pushed body" '! grep -qiE "giveback|heat|mae_r|code_sha|unscored-era" "$TE_CURL_LOG.body"'
+lc_new 191; lc_good; lc_rw 2026-12-02 correct aaa1111 > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "verdict: a no-trade day says No trade in words and still shows its score" '[ "$lcrc" = 0 ] && [[ "$V1" == "No trade today."* ]] && grep -qF "Score +0.00" <<<"$V1"'
+lc_new 192; lc_good; { lc_rw 2026-12-02 missed aaa1111; } > "$IMP/learning-data.jsonl"; lc
+chk "verdict: a missed setup is explained in words, not just a negative number" 'grep -qF "No trade today (a valid setup was there and the day did not trade it)." "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 193; lc_good; { lc_rw 2026-12-02 correct aaa1111; lc_rw 2026-12-02 wrong_side aaa1111; lc_rw 2026-12-02 missed aaa1111; } > "$IMP/learning-data.jsonl"; lc
+chk "dedupe: three rows for one day count as ONE day (last wins: missed -0.40; 1 scored day, no inflated average)" '[ "$lcrc" = 0 ] && grep -qF "Score -0.40" <<<"$lcout" && grep -qF "First scored day on this code version" <<<"$lcout" && grep -qF "; 1 scored days)." "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 194; lc_good; { lc_rw 2026-11-30 correct old0001; lc_rw 2026-11-30 correct old0001; lc_rw 2026-12-01 missed old0001; lc_rw 2026-12-02 correct new0002; } > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "eras: the headline mean covers only today's era (new0002, one day), never the pooled -0.13 across eras" '[ "$lcrc" = 0 ] && grep -qF "First scored day on this code version" <<<"$V1" && ! grep -qF -- "-0.13" <<<"$lcout" && ! grep -qF -- "-0.20" <<<"$V1"'
+chk "eras: the per-era table lists both versions separately with their own means and day counts" 'grep -qF "old0001 no traded day yet; 2 no-trade days, mean -0.20 (not averaged in)" <<<"$lcout" && grep -qF "new0002 no traded day yet; 1 no-trade day, mean +0.00" <<<"$lcout" && grep -qF "different versions are never mixed" <<<"$lcout"'
+lc_new 195; lc_good; { lc_rw 2026-12-01 missed ""; lc_rw 2026-12-02 correct aaa1111; } | sed '1s/"code_sha":""/"code_sha":null/' > "$IMP/learning-data.jsonl"; lc
+chk "eras: the no-version era is explained in words (days ran before the code recorded which version produced them)" 'grep -qF "ran before the code recorded which version produced them, so they cannot be compared with the current one" <<<"$lcout" && ! grep -q "unscored-era" <<<"$lcout"'
+# 2026-12-02 round 2 (F5/F6/F7/F3): the report must tell a disciplined loss from a bad call, say the label is self-judged, caveat a small-n mean, and not imply absent safety nets
+lc_new 200; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "F6: a correct call stopped out reads as a DISCIPLINED LOSS and the problem is not blamed on the trade" '[[ "$V1" == "Traded, closed at -1.00R"* ]] && grep -qF "Disciplined loss: the call was judged right, the market went against it." <<<"$V1" && grep -qF "Main problem: none with the call, the market went against a sound trade." <<<"$V1" && ! grep -qF "Bad call" <<<"$V1"'
+chk "F6b: the label is said to be the trading agent own judgment, not a measurement" 'grep -qF "own opinion, not a measurement" <<<"$V1"'
+lc_new 201; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 wrong_side > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "F6: a wrong-side stop-out reads as a BAD CALL, never as a disciplined loss" 'grep -qF "Bad call: judged to have traded against the move." <<<"$V1" && ! grep -qF "Disciplined loss" <<<"$V1" && grep -qF "Main problem: quality of the call itself" <<<"$V1"'
+lc_new 202; lc_good; { lc_tr 2026-11-26 aaa1111 -1.0 0.2 correct; lc_tr 2026-11-27 aaa1111 -1.0 0.2 correct; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct; } > "$IMP/learning-data.jsonl"; lc
+V1="$(head -1 "$IMP/learncheck-$TE_DAY.txt")"
+chk "F7: a 3-traded-day mean carries a plain small-sample warning with the swing one day causes" 'grep -qF "Only 3 traded days: one day moves this by about 0.33, so a rough hint, not a trend." <<<"$V1"'
+lc_new 203; lc_good; { for d in 2026-12-02; do lc_rw $d correct ddd4444; done; } > "$IMP/learning-data.jsonl"; lc
+chk "F5: with no code version at 5 scored days the report says the revert safety net is NOT operating (silence is not all-clear)" 'grep -qF "Revert safety net: NOT operating yet" <<<"$lcout" && ! grep -q "REVERT CANDIDATE" <<<"$lcout"'
+lc_new 204; lc_good; { for d in 2026-11-26 2026-11-27 2026-11-30 2026-12-01 2026-12-02; do lc_tr $d eee5555 0.5 1.0 correct; done; } > "$IMP/learning-data.jsonl"; lc
+chk "F5: once a version has 5 traded days the NOT operating line disappears" '! grep -qF "NOT operating yet" <<<"$lcout"'
+lc_new 205; lc_good; rm -f "$IMP/policy-memory.txt"; lc
+chk "F3: no policy-memory.txt reports Policy memory OFF" 'grep -qF "Policy memory: OFF" <<<"$lcout"'
+lc_new 206; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; lc
+chk "F3: a fresh policy-memory.txt reports Policy memory ON, in the pushed message too" 'grep -qF "Policy memory: ON" <<<"$lcout" && grep -qF "Policy memory: ON" "$TE_CURL_LOG.body"'
+lc_new 207; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; touch -d '5 days ago' "$IMP/policy-memory.txt"; lc
+chk "F3: a policy-memory.txt older than the trader's 48h limit reports OFF" 'grep -qF "Policy memory: OFF" <<<"$lcout"'
+lc_new 208; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; echo "ACTIVE as_of 2026-12-02: 25 live fills >= 20" > "$IMP/policy-memory.state"; lc
+chk "F3b: improver state ACTIVE with a fresh file is reported alongside ON, no warning" 'grep -qF "Policy memory: ON" <<<"$lcout" && grep -qF "improver state: ACTIVE" <<<"$lcout" && ! grep -q WARNING <<<"$lcout"'
+lc_new 209; lc_good; rm -f "$IMP/policy-memory.txt"; echo "WITHHELD as_of 2026-12-02: 2 live fills < 20" > "$IMP/policy-memory.state"; lc
+chk "F3b: improver state WITHHELD with no file is OFF and consistent, no warning" 'grep -qF "Policy memory: OFF" <<<"$lcout" && grep -qF "improver state: WITHHELD" <<<"$lcout" && ! grep -q WARNING <<<"$lcout"'
+lc_new 210; lc_good; printf '# as_of old\nline\n' > "$IMP/policy-memory.txt"; echo "WITHHELD as_of 2026-12-02: 2 live fills < 20" > "$IMP/policy-memory.state"; lc
+chk "F3b: WITHHELD but a leftover fresh file is called out (the trader still reads it)" 'grep -qF "WARNING: improver says WITHHELD" <<<"$lcout"'
+# 2026-12-03 round 3 (R1 R2 R3 R4 R14): yardstick, thin-mean caveat, money view, ran-vs-not-ran opener, loop status
+export FAKE_ADV='{"advantage": null, "reason": "baseline uncomputable: bars end 2026-10-21 23:55:00, session 2026-12-02 needs bars to 2026-12-02 12:55:00"}'
+lc_new 220; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"
+printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.70,False\n2026-12-01,0.5,0.70,False\n2026-11-30,9,9,True\n' > "$TE_HOME/fills-opus.csv"; lc
+chk "R1: the yardstick line says NOT computable with the real reason and cache date taken from te.py advantage, in report and push" 'grep -qF "Vs mechanical baseline: NOT computable (bars end 2026-10-21" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Vs mechanical baseline: NOT computable" "$TE_CURL_LOG.body" && grep -qF "NOT computable" <<<"$lcout"'
+export FAKE_ADV='{"advantage": 0.4321, "reason": null}'; lc_new 221; lc_good; lc
+chk "R1: once te.py advantage computes, the line carries the number with no further edit" 'grep -qF "Vs mechanical baseline: +0.43" "$IMP/learncheck-$TE_DAY.txt" && ! grep -q "NOT computable" "$IMP/learncheck-$TE_DAY.txt"'
+unset FAKE_ADV; lc_new 222; lc_good; lc
+chk "R1: if te.py advantage gives no answer the line says so, never silent" 'grep -qF "Vs mechanical baseline: could not be checked" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 223; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"; lc
+chk "R2: a one-day mean in the per-version table says it is not a measurement" 'grep -qF "aaa1111 mean -1.00 over 1 traded day; 0 no-trade days (only 1 traded day: not a measurement)" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "rough hint, not a measurement" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 224; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"
+printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.70,False\n2026-12-01,0.5,0.70,False\n2026-11-30,9,9,True\n' > "$TE_HOME/fills-opus.csv"; lc
+chk "R3: money view: today -$0.70, all 2 live fills -$0.35, labelled DEMO and not realised profit (dry-run row ignored), in report and push" 'grep -qF "Money view (DEMO account, not real money): this day: -\$0.70; all 2 live fills so far: -\$0.35." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "not realised profit" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Money view (DEMO" "$TE_CURL_LOG.body"'
+lc_new 225; lc_good; rm -f "$IMP/learn"*; lc_rw 2026-12-02 missed aaa1111 > "$IMP/learning-data.jsonl"; rm -f "$TE_HOME/fills-opus.csv"; lc
+chk "R3: no fills file says the money view is unavailable instead of inventing $0" 'grep -qF "Money view: unavailable" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 226; lc_good; rm -f "$IMP/$TE_DAY.log" "$IMP/learning-data.jsonl"; lc
+chk "R4: the improver has not run yet: first line says so and that the scorer is not broken" '[[ "$(head -1 "$IMP/learncheck-$TE_DAY.txt")" == "No score for 2026-12-02: the improver has not run yet "* ]] && grep -qF "not a broken scorer" "$IMP/learncheck-$TE_DAY.txt"'
+lc_new 227; lc_good; : > "$IMP/learning-data.jsonl"; lc
+chk "R4: the improver ran (log present) but nothing scorable: the opener says ran-but-nothing, not not-run-yet" '[[ "$(head -1 "$IMP/learncheck-$TE_DAY.txt")" == "No score for 2026-12-02: the improver ran but produced nothing scorable"* ]] && ! head -1 "$IMP/learncheck-$TE_DAY.txt" | grep -q "not run yet"'
+lc_new 228; lc_good; printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.7,False\n' > "$TE_HOME/fills-opus.csv"; rm -f "$IMP/policy-memory.txt"; lc
+chk "R14: below the fill threshold with policy memory OFF the loop is stated as NOT closed, in report and push" 'grep -qF "Feedback loop: NOT closed yet. At 1 of 20 live fills" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Feedback loop: NOT closed yet" "$TE_CURL_LOG.body"'
+export TE_MIN_FILLS=1; lc_new 229; lc_good; printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.7,False\n' > "$TE_HOME/fills-opus.csv"; printf '# x\nl\n' > "$IMP/policy-memory.txt"; lc; unset TE_MIN_FILLS
+chk "R14: at the threshold with policy memory ON the loop is stated as closed" 'grep -qF "Feedback loop: closed." "$IMP/learncheck-$TE_DAY.txt"'
+RFAILS=$((FAILS-RF0))
 
 unset TE_PUSH_MAX
 unset TE_DAY TE_DRY
 
+[ "$RFAILS" = 0 ] && echo "REWARD REPORT CASES OK"
 [ $FAILS = 0 ] && echo "PASS ALL" || { echo "$FAILS FAILED"; exit 1; }

@@ -281,6 +281,103 @@ def cmd_replay(a):
     return subprocess.call([sys.executable, str(Path(__file__).resolve().parent.parent / "tests" / "test_parity.py"), "--real"])
 
 
+def _reward_data():
+    """(rows, fills-by-day): jsonl rows (bad lines skipped) and non-dry-run opus fills. Read-only."""
+    import csv
+    import json
+    rows = []
+    jl = config.TE_HOME / "improve" / "learning-data.jsonl"
+    if jl.exists():
+        for ln in jl.read_text().splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                rows.append(r)
+    fills = {}
+    if config.FILLS_OPUS.exists():
+        with open(config.FILLS_OPUS, newline="") as fh:
+            fills = {r["day"]: r for r in csv.DictReader(fh) if r.get("day") and str(r.get("dry_run", "")).strip() != "True"}
+    return rows, fills
+
+
+def cmd_reward(a):
+    import datetime
+    import json
+    from executor import reward
+    day = a.day or datetime.date.today().isoformat()
+    rows, fills = _reward_data()
+    row = next((r for r in reversed(rows) if r.get("day") == day), None)
+    if row is None:
+        print(f"no learning-data row for {day}; nothing scored", file=sys.stderr)
+        return config.EXIT_FAIL
+    s = reward.score(row, fills.get(day))
+    if a.json:
+        print(json.dumps({"reward": s["total"], "reward_components": s["components"], "reward_version": s["version"]}))
+        return config.EXIT_OK
+    print(f"REWARD {day}  total {s['total']:+.4f}  (version {s['version']})")
+    for k, v in s["components"].items():
+        print(f"  {k:<10} {v:+.4f}")
+    print(f"largest penalty: {reward.largest_penalty(s['components']) or 'none'}")
+    for n in s["notes"]:
+        print(f"note: {n}")
+    return config.EXIT_OK
+
+
+def cmd_reward_table(a):
+    from executor import reward
+    print("Per-code_sha reward, newest era first. Different code_sha = different measurement eras; they are not pooled.")
+    for g in reward.table(_reward_data()[0]):
+        m = "n/a" if g["mean"] is None else f"{g['mean']:+.4f}"
+        print(f"{str(g['code_sha'] or 'unknown'):<10} days {g['days']:>3}  scored {g['scored_days']:>3}  mean {m:>8}  total {g['total']:+.4f}  last {g['last_day']}  {g['note']}".rstrip())
+    return config.EXIT_OK
+
+
+def cmd_policy_memory(a):
+    from executor import reward
+    out = reward.policy_memory(_reward_data()[0])
+    if out:
+        print(out)
+    return config.EXIT_OK
+
+
+def cmd_revert_candidates(a):
+    import os
+    from executor import reward
+    for g in reward.revert_candidates(_reward_data()[0], min_days=int(os.environ.get("TE_REVERT_MIN_DAYS", "5"))):
+        print(f"{g['code_sha']}  mean {g['mean']:+.4f}  scored_days {g['scored_days']}  git revert {g['code_sha']}")
+    return config.EXIT_OK
+
+
+def cmd_advantage(a):
+    """READ-ONLY: reward(Opus) - reward(mechanical z-fade on the same session) (F8). Uncomputable baseline -> says so, exit 1, never 0.0."""
+    import datetime
+    import json
+    from executor import baseline
+    day = a.day or datetime.date.today().isoformat()
+    rows, fills = _reward_data()
+    row = next((r for r in reversed(rows) if r.get("day") == day), None)
+    out = baseline.advantage(day, row, fills.get(day))
+    if a.json:
+        print(json.dumps(out, default=str))
+        return config.EXIT_OK if out["advantage"] is not None else config.EXIT_FAIL
+    b = out["baseline"]
+    if out["advantage"] is None:
+        print(f"ADVANTAGE {day}  CANNOT BE COMPUTED: {out['reason']}")
+        sf = config.TE_HOME / f"shadow-{day}.csv"       # informational only: not scored, so not a baseline
+        if sf.exists():
+            import csv
+            fs = [r for r in csv.DictReader(open(sf)) if r.get("first_signal") == "1"]
+            if fs:
+                print(f"  info (not a baseline, unscored): shadow log first signal {fs[0].get('hs_R')}R exit {fs[0].get('hs_reason')}")
+        return config.EXIT_FAIL
+    print(f"ADVANTAGE {day}  {out['advantage']:+.4f}  = opus {out['opus']['total']:+.4f} - baseline {b['score']['total']:+.4f}  (reward {out['version']})")
+    print(f"  baseline: {'traded ' + str(b['row']['result_r']) + 'R, ' + b['row']['decision_quality'] if b['traded'] else 'no signal, no trade'}  ({b['n_signals']} signals; the first one is taken)")
+    print("  one session is a noisy draw (rule mean ~ -0.002R/session over ~2,659 sessions); judge the mean advantage over many days")
+    return config.EXIT_OK
+
+
 def main():
     ap = argparse.ArgumentParser(prog="te")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -292,6 +389,10 @@ def main():
     r = sub.add_parser("shadow"); r.add_argument("--days", type=int, default=2, help="how many recent weekdays to (re)write, default 2"); r.set_defaults(f=cmd_shadow)
     r = sub.add_parser("opus-replay"); r.add_argument("--asof", required=True, help="UTC 'YYYY-MM-DD HH:MM'; only bars closed by then are shown to Opus"); r.set_defaults(f=cmd_opus_replay)
     sub.add_parser("opus-report").set_defaults(f=cmd_opus_report)
+    r = sub.add_parser("reward"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true", help="only reward, reward_components, reward_version"); r.set_defaults(f=cmd_reward)
+    for n, f in (("reward-table", cmd_reward_table), ("policy-memory", cmd_policy_memory), ("revert-candidates", cmd_revert_candidates)):
+        sub.add_parser(n).set_defaults(f=f)
+    r = sub.add_parser("advantage"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true"); r.set_defaults(f=cmd_advantage)
     r = sub.add_parser("report"); r.add_argument("--show-pnl", action="store_true"); r.set_defaults(f=cmd_report)
     a = ap.parse_args()
     return a.f(a)
