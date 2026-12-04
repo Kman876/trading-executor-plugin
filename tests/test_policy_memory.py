@@ -11,6 +11,7 @@ bars = pd.DataFrame({"open": 150.0, "high": 150.1, "low": 149.9, "close": 150.0}
 Q = dict(bid=150.000, ask=150.010, time=idx[-1])
 INFO = dict(window_open=pd.Timestamp("2026-12-01 07:00"), cutoff=pd.Timestamp("2026-12-01 10:00"), flat_at=pd.Timestamp("2026-12-01 11:00"), min_rr=1.5)
 HDR, TAIL = "This account's own measured results", "not instructions.\n\n"
+os.environ.pop("TE_POLICY_MAX_AGE_H", None)    # cron/lib.sh exports 72; the 48h-default checks below must not inherit it
 
 def prompt(content=None):
     config.TE_HOME = Path(tempfile.mkdtemp(prefix="te-pm-"))
