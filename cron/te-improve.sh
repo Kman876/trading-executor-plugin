@@ -103,7 +103,8 @@ RWTMP="$(mktemp --suffix=.py)"
 git show "$BASE:executor/reward.py" > "$RWTMP" 2>/dev/null || : > "$RWTMP"   # BASE == main (checked above)
 LHTMP="$(mktemp --suffix=.py)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT" "$RWTMP" "$LHTMP"' EXIT
 git show "$BASE:scripts/label-history.py" > "$LHTMP" 2>/dev/null || : > "$LHTMP"
-WHY="$(python3 -I - "$IMP/learning-data.jsonl" "$DAY" "$SNAP/f" "$RWTMP" "$PY" "$PLUG" "$LHTMP" "$CTRL" <<'PYJSON'
+export LESSON="$(grep -h '^LESSON:' "$V" 2>/dev/null)" NEWTXT="$NEW"   # exported: the python below reads them from its environment
+WHY="$(python3 -I - "$IMP/learning-data.jsonl" "$DAY" "$SNAP/f" "$RWTMP" "$PY" "$PLUG" "$LHTMP" "$CTRL" "$RWL" <<'PYJSON'
 import csv, importlib.util, json, math, os, subprocess, sys
 need = {"day","traded","result_r","exit_reason","mfe_r","mae_r","decision_quality","hypothesis","hypothesis_status","sources","change","code_sha","planned_tp_r","reward","reward_components","reward_version"}
 day = sys.argv[2]
@@ -201,6 +202,15 @@ def check(o):
     rc = o["reward_components"]
     if not isinstance(rc, dict) or set(rc) != set(got["components"]) or any(not num(v) or abs(v - got["components"][k]) > 0.001 for k, v in rc.items()):
         return "reward_components=%r but recomputed %r" % (rc, got["components"])
+    import re
+    if o["traded"] is False:                      # evidence rule, narrow: a counterfactual R claim on a no-trade day must be anchored to the advantage table's baseline figure
+        claim = re.compile(r"\b(saved|avoided|cost|would have)\b.*\d+(\.\d+)?\s*R\b", re.I)
+        for name, txt in (("LESSON", os.environ.get("LESSON", "")), ("learnings.md entry", os.environ.get("NEWTXT", ""))):
+            if any(claim.search(l) for l in txt.splitlines()) and not (re.search(r"baseline", txt, re.I) and re.search(r"(?<![\w.])[+-]\d+(\.\d+)?", txt)):
+                return "%s makes a counterfactual R claim (saved/avoided/cost/would have ... R) on a no-trade day without the word 'baseline' and a signed number: quote the advantage-table baseline figure (e.g. 'baseline +0.4R') or drop the claim" % name
+    m = re.fullmatch(r"REWARD:\s*([+-]?\d+(?:\.\d+)?)\s*\(.+\)\s*", sys.argv[9])   # the verdict line is read by humans: it must carry the recomputed number, not any text
+    if not m: return "verdict REWARD line %r is not 'REWARD: <number> (<components>)'" % sys.argv[9]
+    if abs(float(m.group(1)) - got["total"]) > 0.01: return "verdict REWARD line says %s but the wrapper recomputed %r" % (m.group(1), got["total"])
     return None
 why = "no row for the day"
 try: lines = open(sys.argv[1]).read().splitlines()
@@ -229,7 +239,7 @@ CH="$(git diff --name-only "$BASE"..HEAD)"
 BADT="$(git diff --name-status --no-renames "$BASE"..HEAD -- tests | grep -v '^A' || true)"
 [ -z "$BADT" ] || back "existing test modified/deleted (tests may only be added); discarded $BR"
 [ -z "$CH" ] && { git checkout -q main; log "no change tonight"; relc; exit 0; }
-printf '%s\n' "$CH" | grep -qxE 'scripts/set-login.sh|cron/te-improve.sh|cron/te-weekly.sh|cron/improve-prompt.md|cron/te-learncheck.sh|executor/reward.py|scripts/verify-rewards.py|tools/gate-check.sh|scripts/te.py|executor/opus_trader.py|executor/shadow.py|executor/baseline.py|executor/__init__.py' && back "protected file edited; discarded $BR"   # reward.py grades the agent, te-learncheck.sh reports on it: a graded agent may not edit its own grader or invigilator
+printf '%s\n' "$CH" | grep -qxE 'scripts/set-login.sh|cron/te-improve.sh|cron/te-weekly.sh|cron/improve-prompt.md|cron/te-learncheck.sh|executor/reward.py|scripts/verify-rewards.py|tools/gate-check.sh|scripts/te.py|executor/opus_trader.py|executor/shadow.py|executor/baseline.py|executor/__init__.py|executor/config.py|scripts/label-history.py|tests/test_reward\.py|tests/test_baseline[a-z_]*\.py|tests/test_label_history\.py' && back "protected file edited; discarded $BR"   # reward.py grades the agent, te-learncheck.sh reports on it: a graded agent may not edit its own grader or invigilator
 grep -q 'TRADE_MODE_DEMO = 0' executor/risk.py && grep -q 'is not DEMO (0); live trading is not supported' executor/risk.py || back "DEMO lock altered; discarded $BR"
 # Run MAIN's gate-check, as main's reward.py grades: the branch's copy is the agent's. It must live in tools/ because it cd's to its own parent dir; removed straight after.
 GC="tools/.gate-main.sh"; git show main:tools/gate-check.sh > "$GC" 2>/dev/null; bash "$GC" > "$IMP/$DAY.gates" 2>&1; rm -f "$GC"; tail -1 "$IMP/$DAY.gates" | grep -q 'ALL OFFLINE GATES PASS' || back "gates failed; discarded $BR (see $DAY.gates)"
@@ -248,7 +258,9 @@ if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
     rm -f "$PM"
     echo "WITHHELD as_of $DAY: $NF live fills < $PMN (TE_PM_MIN_FILLS); policy-memory.txt is removed, the live trader sees no prior" > "$IMP/policy-memory.state"; inc "policy memory WITHHELD: $NF live fills < $PMN"
   else PMT="$(mktemp "$PM.XXXXXX")"
-    if { echo "# as_of $DAY"; "$PY" "$TE_PY" policy-memory 2>/dev/null; } > "$PMT" && [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; echo "ACTIVE as_of $DAY: $NF live fills >= $PMN" > "$IMP/policy-memory.state"; else rm -f "$PMT"; inc "policy-memory regeneration failed; previous file kept"; fi; fi; fi
+    PRC=0; { echo "# as_of $DAY"; timeout "${TE_PM_TIMEOUT:-600}" "$PY" "$TE_PY" policy-memory 2>/dev/null; PRC=$?; } > "$PMT"   # it took >2 min once: a hang must not hold the night
+    if [ "$PRC" = 124 ]; then rm -f "$PMT"; inc "policy-memory regeneration timed out after ${TE_PM_TIMEOUT:-600}s; previous file kept"
+    elif [ "$PRC" = 0 ] && [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; echo "ACTIVE as_of $DAY: $NF live fills >= $PMN" > "$IMP/policy-memory.state"; else rm -f "$PMT"; inc "policy-memory regeneration failed; previous file kept"; fi; fi; fi
 # "not worse" cannot tell an improvement from noise on a few trades: nothing auto-deploys until the live-fill history is big enough. The branch is kept to merge by hand.
 if [ "$NF" -lt "${TE_MIN_FILLS:-20}" ]; then git checkout -q main
   inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; relc; exit 0; fi

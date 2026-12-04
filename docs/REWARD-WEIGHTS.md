@@ -81,3 +81,10 @@ the live stop width distribution matches the historic one (live stop = 3 ATR of 
 - late (-0.15) plus giveback on the same breakeven exit is not double counting: late prices entry timing, giveback prices exit management.
 - Setup detection (as-of replay, no_setup label) is long-only: only directions the trader is allowed to take count as a setup.
 - Advantage signal: `te.py advantage-table` = Opus reward minus the mechanical-baseline reward per day. It grades WAIT days comparatively and is the basis for any counterfactual claim (quote the baseline number). The improver targets the largest non-realized penalty or most negative advantage, not realized R alone on <20 fills.
+
+## Round 6 dispositions
+
+- Traded-day decision labels are derived from the fill's path (R, MFE, MAE) via `scripts/label-history.py` classify(). They grade the outcome shape, not the call in isolation. The outcome-neutral measure of the call is ADVANTAGE versus the mechanical baseline (decision-only, cost excluded; being changed this round in `executor/baseline.py`), and the improver is told to use advantage as the primary target.
+- The `missed` penalty on no-trade days uses the baseline's first-signal result (>= 0.25R). It is therefore a hindsight REGRET signal, deliberately asymmetric (skipping a losing setup scores 0). Advantage is the as-of-neutral comparison; the label must not be described as an as-of judgement.
+- Cost now scores from live spread (`spread_pips_live` minus the model spread), because `slip_pips` and `spread_pips_model` were never populated (`reward.py` being fixed this round).
+- Component totals are now split traded / no-trade.

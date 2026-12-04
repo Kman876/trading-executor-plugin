@@ -14,7 +14,7 @@ def traded(**k):
     return d
 close = lambda a, b: abs(a - b) < 1e-9
 
-check("VERSION is r6", reward.VERSION == "r6")
+check("VERSION is r7", reward.VERSION == "r7")
 # components in isolation
 s = S(traded(result_r=1.25))
 check("realized = result_r 1.25 passes through", s["components"]["realized"] == 1.25 and s["total"] == 1.25)
@@ -120,7 +120,7 @@ check("fill=None on a traded day: cost ABSENT with a note", "cost" not in s["com
 s = S(traded(), dict(slip_pips="nan", spread_pips_live="nan", spread_pips_model="nan"))
 check("fill all nan: cost ABSENT with a note", "cost" not in s["components"] and any("cost" in n for n in s["notes"]))
 s = S(traded(), dict(slip_pips="1", spread_pips_live="1.4", spread_pips_model="nan"))
-check("fill with nan model spread: slip-only cost -0.07 and a note", close(s["components"]["cost"], -0.07) and any("slip-only" in n for n in s["notes"]))
+check("r7 nan model spread uses MODEL_SPREAD_PIPS: slip 1 + excess 0.4 -> -0.098", close(s["components"]["cost"], -0.098) and any("slip=fill" in n for n in s["notes"]))
 check("result_r null on a traded day: realized ABSENT with a note", "realized" not in S(traded(result_r=None))["components"])
 
 hostile = [
@@ -147,7 +147,7 @@ for h in hostile:
 check("hostile rows (mfe<result, negative mfe, string result, junk status, 1e9, nan, {}, None...) all return finite totals", ok)
 check("string result_r is not trusted: realized ABSENT", "realized" not in S(traded(result_r="2.0"))["components"])
 check("1e9 result clips to realized 3.0", S(traded(result_r=1e9, mfe_r=1e9))["components"]["realized"] == 3.0)
-check("score({}) is a dict with total; absent label is priced", S({})["version"] == "r6" and S({})["total"] == -0.75 and S({})["components"] == {"realized": 0.0, "decision": -0.75})
+check("score({}) is a dict with total; absent label is priced", S({})["version"] == "r7" and S({})["total"] == -0.75 and S({})["components"] == {"realized": 0.0, "decision": -0.75})
 check("hostile fill does not raise", S(traded(), dict(slip_pips=object(), spread_pips_live=[], spread_pips_model=None))["total"] == 0.0)
 check("deterministic and rounded to 4dp", S(real) == S(real) and round(S(real)["total"], 4) == S(real)["total"])
 
@@ -225,7 +225,7 @@ check("r6 backfill mechanical_label mirrors classify: scratch, early, unknowable
       bf.mechanical_label(0.1, 0.2) == "scratch" and bf.mechanical_label(-0.3, 0.2) == "scratch" and bf.mechanical_label(1.0, 1.0) == "early"
       and bf.mechanical_label(None, 1.0) == "unknowable" and bf.mechanical_label(0.1, None) == "unknowable")
 
-check("policy_memory does not repeat one weakness while another is unshown", w.count("largest penalty: realized") == 1, pm2)
+check("policy_memory does not repeat one weakness while another is unshown", w.count("largest penalty: heat") == 1 and "largest penalty: realized" not in w, pm2)
 
 check("policy_memory has no advice verbs", not any(w in pm.lower() for w in ("you should", "avoid ", "always ", "never ")))
 
@@ -269,6 +269,21 @@ check("era revert: one legacy-mae row drops the window below min_days", reward.r
     [dict(good5[0], mae_r_definition=reward.HEAT_LEGACY)] + good5[1:], 5) == [])
 check("era revert: one other-version row is excluded too", reward.revert_candidates(
     [dict(good5[0], reward_version="r0")] + good5[1:], 5) == [])
+# r7 fixes
+live = S(traded(), dict(spread_pips_live="1.4", spread_pips_model="nan", slip_pips="nan"))
+check("r7 cost live path: nan slip/model, live 1.4 vs model 1.00 -> -0.028 and source noted",
+      close(live["components"]["cost"], -0.028) and any("excess=spread_live" in n for n in live["notes"]), live)
+cp = S(traded(), dict(cost_pips="1.5"))
+check("r7 cost falls back to cost_pips - model when no live spread: -0.035",
+      close(cp["components"]["cost"], -0.035) and any("excess=cost_pips" in n for n in cp["notes"]), cp)
+check("r7 cost omitted only with no slip, live spread or cost_pips", "cost" not in S(traded(), dict(spread_pips_live="nan", cost_pips="nan"))["components"])
+check("r7 live spread under the model charges nothing", S(traded(), dict(spread_pips_live="0.8"))["components"]["cost"] == 0.0)
+pm = [dict(day="2026-12-0%d" % i, traded=True, reward=-1.0 - i * 0.1, reward_version="r7", mae_r_definition="x", code_sha="a",
+           reward_components={"realized": -2.0, "decision": -0.1}) for i in range(1, 5)]
+check("r7 policy memory names decision, never realized, as the lesson", "largest penalty: realized" not in reward.policy_memory(pm) and "largest penalty: decision" in reward.policy_memory(pm), reward.policy_memory(pm))
+check("r7 largest_penalty over policy rows ignores realized (pen())",
+      reward.largest_penalty({"decision": -0.1}) == "decision")
+check("r7 docstring no longer claims decision is independent of P&L", "is NOT independent of the P&L" in open(reward.__file__).read().split("DECISION = {")[1].split("\n")[0])
 if _util.FAILS:
     print("%d REWARD TESTS FAILED" % _util.FAILS)
     sys.exit(1)

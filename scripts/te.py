@@ -333,19 +333,25 @@ def cmd_reward_table(a):
     for g in reward.table(_reward_data()[0]):
         m = "n/a" if g["mean"] is None else f"{g['mean']:+.4f}"
         print(f"{str(g['code_sha'] or 'unknown'):<10} days {g['days']:>3}  scored {g['scored_days']:>3}  mean {m:>8}  total {g['total']:+.4f}  last {g['last_day']}  {g['note']}".rstrip())
-    tot = {}
+    pools = {"TRADED": {}, "NO-TRADE": {}}  # R5: traded and no-trade days are never pooled
     for r in _reward_data()[0]:
         c = r.get("reward_components")
-        if isinstance(c, dict) and r.get("reward_version") == reward.VERSION:
+        # same era filter as reward.policy_memory / revert_candidates
+        if isinstance(c, dict) and r.get("reward_version") == reward.VERSION and r.get("mae_r_definition") != reward.HEAT_LEGACY:
+            tot = pools["TRADED" if reward._traded(r) else "NO-TRADE"]
             for k, v in c.items():
                 if k != "realized" and isinstance(v, (int, float)) and not isinstance(v, bool):
                     t = tot.setdefault(k, [0.0, 0]); t[0] += v; t[1] += 1
-    print(f"\nComponent totals over the scored days (excluding realized), reward {reward.VERSION}, most negative first:")
-    for k, (sm, n) in sorted(tot.items(), key=lambda kv: kv[1][0]):
-        print(f"  {k:<10} sum {sm:+.4f}  count {n}")
-    neg = [(k, t[0]) for k, t in tot.items() if t[0] < 0]
-    k, sm = min(neg, key=lambda kv: kv[1]) if neg else (None, 0)
-    print(f"LARGEST NON-REALIZED PENALTY: {f'{k} {sm:+.4f}' if k else 'none'}")
+    worst = {}
+    for name, tot in pools.items():
+        print(f"\nComponent totals, {name} days only (excluding realized), reward {reward.VERSION}, most negative first:")
+        for k, (sm, n) in sorted(tot.items(), key=lambda kv: kv[1][0]):
+            print(f"  {k:<10} sum {sm:+.4f}  count {n}")
+        neg = [(k, t[0]) for k, t in tot.items() if t[0] < 0]
+        k, sm = min(neg, key=lambda kv: kv[1]) if neg else (None, 0)
+        worst[name] = f"{k} {sm:+.4f}" if k else "none"
+    print(f"LARGEST NON-REALIZED PENALTY: {worst['TRADED']}")
+    print(f"LARGEST NO-TRADE PENALTY: {worst['NO-TRADE']}")
     return config.EXIT_OK
 
 
@@ -389,7 +395,9 @@ def cmd_advantage_table(a):
         advs.append(o["advantage"])
         print(f"{d}  traded {row.get('traded')}  opus {o['opus']['total']:+.4f}  baseline {o['baseline']['score']['total']:+.4f}  advantage {o['advantage']:+.4f}")
     mean = f"{sum(advs) / len(advs):+.4f}" if advs else "n/a"
-    print(f"MEAN ADVANTAGE: {mean} over {len(advs)} computable days ({bad} uncomputable)")
+    n = len(advs)
+    se = f"{(sum((x - sum(advs) / n) ** 2 for x in advs) / (n - 1)) ** 0.5 / n ** 0.5:.4f}" if n > 1 else "n/a"
+    print(f"MEAN ADVANTAGE: {mean} (se {se}) over {n} computable days ({bad} uncomputable)")
     return config.EXIT_OK
 
 

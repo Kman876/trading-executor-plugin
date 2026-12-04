@@ -32,6 +32,7 @@ echo x >> "$FAKE_CLAUDE_LOG"
 IMP="$TE_HOME/improve"
 LONG="$TE_DAY: retest entries on USDJPY filled at the second touch, the sweep-entry variant stayed flat; source https://www.babypips.com/learn/forex/retest-entries which backs the rule. Next step: keep SHALLOW_PCT and log the miss."
 [ "${FAKE_LEARN:-1}" = 1 ] && echo "$LONG" >> "$IMP/learnings.md"
+[ "${FAKE_LEARN:-1}" = 3 ] && echo "$LONG Skipping the late chase saved 0.6R today. $FAKE_LEARNTAIL" >> "$IMP/learnings.md"
 [ "${FAKE_LEARN:-1}" = 2 ] && echo "$TE_DAY: learned something https://x.org/y" >> "$IMP/learnings.md"
 # the validator recomputes the reward, so the fake computes it honestly with the real reward.py, then FAKE_REWARD tampers: inflate|stale|edit|nocomp|raw (raw = no reward keys at all)
 rw() { python3 -I -c '
@@ -62,7 +63,9 @@ echo "CHANGE: none" > "$IMP/$TE_DAY.verdict"
 ROW="$(printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":%s,"mfe_r":%s,"mae_r":%s,"decision_quality":"%s","hypothesis":%s,"hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null,"code_sha":"%s","planned_tp_r":%s}' \
   "$TE_DAY" "${FAKE_TRADED:-true}" "${FAKE_R-0.8}" "${FAKE_EXIT-\"stop\"}" "${FAKE_MFE-1.53}" "${FAKE_MAE--0.1}" "${FAKE_DQ-correct}" "${FAKE_HYP-\"breakeven at +1R gives back runners\"}" "${FAKE_SHA-$(git -C "$TE_PLUGIN" rev-parse --short HEAD)}" "${FAKE_PLAN-1.8}")"
 [ "${FAKE_REWARD:-ok}" = raw ] || ROW="$(rw <<<"$ROW")"
-[ "${FAKE_REWARDLINE-ok}" = OMIT ] || echo "REWARD: ${FAKE_REWARDLINE-0.0 (none)}" >> "$IMP/$TE_DAY.verdict"
+HONEST="$(python3 -I -c 'import json,sys; o=json.loads(sys.stdin.read()); print("%s (%s)" % (o.get("reward", 0.0), ", ".join("%s=%s" % kv for kv in o.get("reward_components", {"none": 0}).items())))' <<<"$ROW")"
+[ "${FAKE_REWARDLINE-ok}" = OMIT ] || echo "REWARD: ${FAKE_REWARDLINE-$HONEST}" >> "$IMP/$TE_DAY.verdict"
+[ -n "${FAKE_LESSON:-}" ] && echo "LESSON: $FAKE_LESSON" >> "$IMP/$TE_DAY.verdict"
 case "${FAKE_JSONL:-1}" in
   1) echo "$ROW" >> "$IMP/learning-data.jsonl" ;;
   5) echo "$ROW" | sed 's/"code_sha":"[0-9a-f]*",//' >> "$IMP/learning-data.jsonl" ;;     # no code_sha
@@ -88,7 +91,7 @@ new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"
-  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD FAKE_REWARD FAKE_REWARDLINE FAKE_RWEDIT FAKE_MFE FAKE_MAE FAKE_PLAN FAKE_DQ FAKE_SETUP FAKE_EXIT FAKE_SHA FAKE_FILLS_EDIT FAKE_SNAP_EDIT FAKE_MAIN_MOVE FAKE_FILLS_CREATE TE_PM_MIN_FILLS FAKE_DIRTY TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
+  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD FAKE_REWARD FAKE_REWARDLINE FAKE_LESSON FAKE_LEARNTAIL FAKE_PMSLEEP TE_PM_TIMEOUT FAKE_RWEDIT FAKE_MFE FAKE_MAE FAKE_PLAN FAKE_DQ FAKE_SETUP FAKE_EXIT FAKE_SHA FAKE_FILLS_EDIT FAKE_SNAP_EDIT FAKE_MAIN_MOVE FAKE_FILLS_CREATE TE_PM_MIN_FILLS FAKE_DIRTY TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
   export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: only this fixture's fake runner counts
   export TE_PLUGIN="$T/repo" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_DAY=$DAY TE_DEPLOY=0 \
          FAKE_CLAUDE_LOG="$T/claude$1.log" PATH="$T/bin:$ORIG_PATH"
@@ -303,6 +306,7 @@ export PY="$T/bin/fakepy"
 cat > "$T/bin/fakepy" <<'SHEOF'
 #!/bin/bash
 [ -e "$TE_HOME/improve/pm-seen-during" ] || cat "$TE_HOME/improve/policy-memory.txt" > "$TE_HOME/improve/pm-seen-during" 2>/dev/null   # the live file must still be whole while we generate
+[ -n "${FAKE_PMSLEEP:-}" ] && sleep "$FAKE_PMSLEEP"
 echo "POLICY BODY"
 SHEOF
 chmod +x "$T/bin/fakepy"
@@ -389,7 +393,7 @@ unset PY
 ytest() { new "$1"; closed; rwenv; mfills 1.53 -0.1; export TE_DEPLOY=1 TE_MIN_FILLS=1 FAKE_EDIT=1 FAKE_DIRTY="$2"; MB=$(git -C "$T/repo" rev-parse main); rc=$(imp); git -C "$T/repo" checkout -q -f main; }
 fixcommit() { git -C "$T/repo" add -A; git -C "$T/repo" -c user.name=t -c user.email=t@t commit -qm "$1"; }
 mkdir -p "$T/repo/tests" "$T/repo/scripts"; echo "old test" > "$T/repo/tests/test_old.sh"; echo "# te" > "$T/repo/scripts/te.py"; echo "# bl" > "$T/repo/executor/baseline.py"; : > "$T/repo/executor/__init__.py"; fixcommit fixtures
-sed -i 's|^\[ "\${FAKE_EDIT:-0}" = 1 \].*|&\ncase "${FAKE_DIRTY:-}" in add) echo new > "$TE_PLUGIN/tests/test_new.sh";; mod) echo weak >> "$TE_PLUGIN/tests/test_old.sh";; del) rm "$TE_PLUGIN/tests/test_old.sh";; gate) echo "# x" >> "$TE_PLUGIN/tools/gate-check.sh";; te) echo "# x" >> "$TE_PLUGIN/scripts/te.py";; base) echo "# x" >> "$TE_PLUGIN/executor/baseline.py";; init) echo "# x" >> "$TE_PLUGIN/executor/__init__.py";; rwd) echo "# x" >> "$TE_PLUGIN/executor/reward.py";; esac|' "$T/bin/claude"
+sed -i 's|^\[ "\${FAKE_EDIT:-0}" = 1 \].*|&\ncase "${FAKE_DIRTY:-}" in add) echo new > "$TE_PLUGIN/tests/test_new.sh";; mod) echo weak >> "$TE_PLUGIN/tests/test_old.sh";; del) rm "$TE_PLUGIN/tests/test_old.sh";; gate) echo "# x" >> "$TE_PLUGIN/tools/gate-check.sh";; te) echo "# x" >> "$TE_PLUGIN/scripts/te.py";; base) echo "# x" >> "$TE_PLUGIN/executor/baseline.py";; init) echo "# x" >> "$TE_PLUGIN/executor/__init__.py";; rwd) echo "# x" >> "$TE_PLUGIN/executor/reward.py";; lh) echo "# x" >> "$TE_PLUGIN/scripts/label-history.py";; cfg) echo "# x" >> "$TE_PLUGIN/executor/config.py";; esac|' "$T/bin/claude"
 ytest 104 add
 chk "Y: agent ADDS a new test file -> not rejected, deployed (positive control)" '[ "$rc" = 0 ] && git -C "$T/repo" show -s --format=%s main | grep -q "auto/$DAY"'
 ytest 105 mod
@@ -406,6 +410,11 @@ ytest 131 init
 chk "Y5c: agent edits executor/__init__.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
 ytest 132 rwd
 chk "Y5d: agent edits executor/reward.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+echo "# cfg" > "$T/repo/executor/config.py"; fixcommit cfgfixture
+ytest 133 lh
+chk "Y5e: agent edits scripts/label-history.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
+ytest 134 cfg
+chk "Y5f: agent edits executor/config.py -> protected file, discarded" 'grep -q "protected file edited" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MB" ]'
 # Y6: the gate that judges is main's copy: main's fails while nothing on the branch changed it
 printf '#!/bin/bash\necho "GATE FAILURE"\n' > "$T/repo/tools/gate-check.sh"; fixcommit failgate
 ytest 109 add
@@ -435,6 +444,25 @@ rchk "Z4: replay output unparseable -> flag NOT set, accepted" 'ok'
 printf '#!/bin/bash\ncase "$2" in *setup_fact*) echo true;; *) echo null;; esac\n' > "$T/bin/setuppy"
 new 115; closed; nt true; rc=$(imp)
 rchk "Z6: wrapper asks baseline.setup_fact (fake answers true only to that call) -> no_setup rejected" 'retried && grep -q "mechanical replay found a setup" <<<"$(inc)"'
+# W: council round 3 fixes
+new 120; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARDLINE="0.0 (none)"; rc=$(imp)
+rchk "W: verdict REWARD number differs from the recomputed reward -> rejected" 'retried && grep -q "verdict REWARD line says 0.0" <<<"$(inc)"'
+new 121; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARDLINE="whatever I like"; rc=$(imp)
+rchk "W2: verdict REWARD line not in 'REWARD: <number> (<components>)' form -> rejected" 'retried && grep -q "is not .REWARD: <number>" <<<"$(inc)"'
+new 122; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying flat avoided 0.6R of drawdown."; rc=$(imp)
+rchk "W3: no-trade day, LESSON claims 'avoided 0.6R' with no baseline -> rejected, names the baseline figure" 'retried && grep -q "quote the advantage-table baseline figure" <<<"$(inc)"'
+new 123; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying flat avoided 0.6R versus the advantage-table baseline of +0.6R."; rc=$(imp)
+rchk "W4: same claim anchored to baseline and a signed number -> accepted" 'ok'
+new 124; closed; nt true; export FAKE_DQ=missed; export FAKE_LEARN=3 FAKE_LEARNTAIL=""; rc=$(imp)
+rchk "W5: no-trade day, learnings entry claims 'saved 0.6R' with no baseline -> rejected" 'retried && grep -q "learnings.md entry makes a counterfactual" <<<"$(inc)"'
+new 125; closed; nt true; export FAKE_DQ=missed; export FAKE_LEARN=3 FAKE_LEARNTAIL="Advantage-table baseline: -0.6R."; rc=$(imp)
+rchk "W6: learnings claim with baseline and a signed number -> accepted" 'ok'
+new 126; closed; rwenv; mfills 1.53 -0.1; export FAKE_LESSON="Stop saved 0.6R of heat versus holding."; rc=$(imp)
+rchk "W7: the evidence rule is no-trade only: same claim on a traded day -> accepted" 'ok'
+# policy memory: a hung regeneration is killed, logged, and does not fail the night
+export PY="$T/bin/fakepy"; new 127; closed; rwenv; mfills 1.53 -0.1; pmseed; export FAKE_EDIT=1 TE_PM_MIN_FILLS=0 FAKE_PMSLEEP=30 TE_PM_TIMEOUT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "W8: policy-memory hangs -> timed out incident, old file kept, no temp left, night still done" '[ "$rc" = 0 ] && grep -q "policy-memory regeneration timed out" <<<"$(inc)" && [ "$(cat "$IMP/policy-memory.txt")" = OLD ] && [ "$(ls "$IMP" | grep -c "^policy-memory.txt.")" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
+export PY="$T/bin/setuppy"; unset FAKE_PMSLEEP TE_PM_TIMEOUT
 unset PY
 new 114; closed; rwenv; mfills 1.53 -0.1; git -C "$T/repo" show main:executor/reward.py > "$T/rw_main.py"
 chk "Z5: the grader import path (spec_from_file_location under python3 -I, no PYTHONPATH) loads main's reward.py and exposes VERSION and score" \

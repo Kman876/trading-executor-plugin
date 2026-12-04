@@ -50,7 +50,17 @@ def _no(day, reason):
 SETUP_WORTH_R = 0.25
 
 
-def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None, long_only: bool | None = None) -> dict:
+_BARS = {}
+
+
+def _cached_bars(intraday, pair):
+    # shortcut: keyed by pair for the process lifetime, bars refreshed on disk mid-process are not seen, restart to pick them up
+    if pair not in _BARS:
+        _BARS[pair] = intraday.prepare(pair)["bars"]
+    return _BARS[pair]
+
+
+def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None, long_only: bool | None = None, planned_tp_r: float | None = None) -> dict:
     """{day, computable, reason, traded, setup_existed, n_signals, row, score, version}. `bars` = bid M5 OHLC (default: the cached Dukascopy series)."""
     day = pd.Timestamp(day).date()
     try:
@@ -58,7 +68,7 @@ def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None, long_only
         intraday = intraday or config.research_import()
         strat = lh.STRATEGY
         if bars is None:
-            bars = intraday.prepare(strat["pair"])["bars"]
+            bars = _cached_bars(intraday, strat["pair"])
         rs, _, te, _ = intraday.windows(strat["session"], day)
         if bars.empty or bars.index[-1] < te - pd.Timedelta(minutes=5):
             return _no(day, f"bars end {bars.index[-1] if len(bars) else 'never'}, session {day} needs bars to {te - pd.Timedelta(minutes=5)}")
@@ -79,16 +89,26 @@ def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None, long_only
     if first is not None and first.get("result_r") is None:
         return _no(day, "first signal's trade is not complete in the data")
     r = dict(day=str(day), traded=bool(first), result_r=first["result_r"] if first else 0.0, mfe_r=first["mfe_r"] if first else None,
+             # the z-fade has no target (tgt=False), so give the baseline the target Opus plans (default CONFIRM_RR) and reward.py applies the SAME giveback gate to both
+             planned_tp_r=(planned_tp_r if planned_tp_r and planned_tp_r > 0 else opus_trader.CONFIRM_RR) if first else None,
              mae_r=first["mae_r"] if first else None, decision_quality=first["decision_quality"] if first else "no_setup",
              exit_reason=first["exit_reason"] if first else None, hypothesis_status="untested")
     return dict(day=str(day), computable=True, reason="", traded=bool(first), setup_existed=bool(sig), n_signals=len(sig), n_disallowed_skipped=skipped, row=r,
                 score=reward.score(r), version=reward.VERSION)
 
 
+def _decision_total(sc):
+    """Score total without the execution-cost component (cost is slippage/spread, not a decision)."""
+    return round(sum(v for k, v in sc["components"].items() if k != "cost"), 4)
+
+
 def advantage(day, learning_row, fill=None, **kw) -> dict:
-    """reward(Opus) - reward(baseline), or advantage=None with the reason when either side is unknown. NEVER 0.0 for an unknown baseline."""
+    """advantage = DECISION gap: reward(Opus) - reward(baseline), both excluding the 'cost' component and both using Opus's planned_tp_r for the giveback gate.
+    advantage_incl_cost = the old all-in difference (Opus pays real cost, baseline pays none). None with the reason when either side is unknown. NEVER 0.0 for an unknown baseline."""
+    if isinstance(learning_row, dict):
+        kw.setdefault("planned_tp_r", learning_row.get("planned_tp_r"))
     b = baseline_day(day, **kw)
-    out = dict(day=str(day), baseline=b, opus=None, advantage=None, version=reward.VERSION)
+    out = dict(day=str(day), baseline=b, opus=None, advantage=None, advantage_incl_cost=None, version=reward.VERSION)
     if learning_row is None:
         out["reason"] = "no learning-data row for this day"
         return out
@@ -96,7 +116,8 @@ def advantage(day, learning_row, fill=None, **kw) -> dict:
     if not b["computable"]:
         out["reason"] = "baseline uncomputable: " + b["reason"]
         return out
-    out["advantage"], out["reason"] = round(out["opus"]["total"] - b["score"]["total"], 4), ""
+    out["advantage"] = round(_decision_total(out["opus"]) - _decision_total(b["score"]), 4)
+    out["advantage_incl_cost"], out["reason"] = round(out["opus"]["total"] - b["score"]["total"], 4), ""
     return out
 
 

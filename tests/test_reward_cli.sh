@@ -41,9 +41,12 @@ has "$O" "not instructions\|data, not" "policy-memory frames itself as data"
 
 O="$($PY scripts/te.py reward-table 2>&1)"
 has "$O" "^LARGEST NON-REALIZED PENALTY: " "reward-table names the largest non-realized penalty line"
+has "$O" "^LARGEST NO-TRADE PENALTY: " "reward-table names the largest no-trade penalty line"
+has "$O" "TRADED days only" "reward-table splits traded component totals"
+has "$O" "NO-TRADE days only" "reward-table splits no-trade component totals"
 grep -q "^LARGEST NON-REALIZED PENALTY: realized" <<<"$O" && no "reward-table ranked realized as non-realized" || ok "reward-table excludes realized from the component ranking"
 O="$($PY scripts/te.py advantage-table 2>&1)"
-has "$O" "^MEAN ADVANTAGE: .* over [0-9]* computable days ([0-9]* uncomputable)" "advantage-table prints the summary line"
+has "$O" "^MEAN ADVANTAGE: .* (se [-0-9.na/]*) over [0-9]* computable days ([0-9]* uncomputable)" "advantage-table prints the summary line"
 for d in 2026-11-17 2026-11-24 2026-12-01; do has "$O" "^$d" "advantage-table lists $d"; done
 grep "^2026" <<<"$O" | grep -v "advantage [+-]" | grep -qv "uncomputable:" && no "advantage-table printed an unknown day without 'uncomputable'" || ok "advantage-table never prints a bare number for an unknown baseline"
 

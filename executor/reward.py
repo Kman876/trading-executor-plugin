@@ -1,4 +1,4 @@
-"""Per-day reward for the Opus trader (version r3). Pure stdlib: no I/O, no network, no clock.
+"""Per-day reward for the Opus trader (version r7). Pure stdlib: no I/O, no network, no clock.
 
 An omitted component is ABSENT from `components` and explained in `notes` - never a silent 0,
 so an unmeasured mae_r cannot look like a clean trade. Rewards from different code_sha are
@@ -31,6 +31,11 @@ classify() used to call it no_setup, which a traded day prices as unrecognised, 
 policy_memory() default era pools rows by measurement definition (non-legacy mae_r_definition AND this VERSION), not by
 code_sha, because the improver commits nearly nightly and each sha had ~1 day. Stored r5 rows must be re-backfilled.
 
+r7 CHANGES (council round 5): cost was dead (slip_pips/spread_pips_model are nan on every live fill): it now uses slip (0 if
+absent) + max(0, spread_pips_live - model), falling back to cost_pips - model, model = MODEL_SPREAD_PIPS when the fill has none;
+the source is recorded in notes. Policy memory's largest_penalty excludes `realized` (never realized P&L alone, as in te.py).
+Stored r6 rows must be re-backfilled.
+
 BIAS (R5, read this before "fixing" it): the absolute scale is a BIAS, not a zero. A no-trade day scores exactly
 0.0, while the mechanical baseline's mean over a 297-session sample is -0.406R per session (sd 1.43), so 0.0 is NOT
 a neutral score relative to acting: sitting out beats the average trade by ~0.4R by construction, and ranking or
@@ -43,7 +48,7 @@ until a per-day advantage signal (opus vs baseline) is live for both kinds of da
 """
 import math
 
-VERSION = "r6"
+VERSION = "r7"
 
 # ---- weights: argue with them here -------------------------------------------------------------
 CLIP_TOTAL = 3.0          # a single freak day must not swing a mean built from only a handful of days
@@ -61,7 +66,7 @@ GIVEBACK_FLOOR = -0.5     # the penalty is a nudge; the money already shows in r
 # F5 formulation: the penalty is the FRACTION of the peak excursion not kept, (mfe-result)/mfe, which is already
 # scale-free; the old absolute 1R gate was the scale-dependent part (a 0.8R target never reached it, so shrinking
 # targets escaped the penalty). Gating on a fraction of planned_tp_r makes a tighter target face the same test.
-DECISION = {              # judgement of the call itself, independent of the P&L
+DECISION = {              # judgement of the call itself; on traded days the label is derived from the fill's R/MFE/MAE path by label-history classify(), so it is NOT independent of the P&L
     "correct": 0.0,       # right side, right time: nothing to punish
     "early": -0.15,       # right idea, entered before confirmation: a timing slip, small
     "late": -0.15,        # right idea, chased: same size as early so neither is preferred
@@ -95,6 +100,7 @@ HEAT_LEGACY = "legacy_includes_post_exit"  # mae_r_definition value for the pre-
 # under-charged execution cost on a typical day. 0.07 matches the median stop. See docs/REWARD-WEIGHTS.md.
 COST_SLIP_WEIGHT = 0.07   # per pip of adverse slippage
 COST_SPREAD_WEIGHT = 0.07 # per pip the live spread exceeded the model: same units as slippage, same price
+MODEL_SPREAD_PIPS = 1.0  # fallback when the fill has no spread_pips_model (nan on every live row); the live model is an hourly profile in the research repo, base 1.00, and this module does no I/O
 COST_FLOOR = -0.5         # a data glitch (a 50 pip slip) must not outweigh the call itself
 # "tested" bonus (+0.10) REMOVED in r2 (F9): it paid for declaring a hypothesis resolved with no evidence,
 # while resolution is deliberately off until 20 fills. Reinstate only if a mechanical check (not the trader's
@@ -215,20 +221,24 @@ def score(row, fill=None):
         else:
             slip = _fnum(fill.get("slip_pips"))
             live = _fnum(fill.get("spread_pips_live"))
+            cost_pips = _fnum(fill.get("cost_pips"))
             model = _fnum(fill.get("spread_pips_model"))
-            if slip is None and (live is None or model is None):
-                notes.append("cost omitted: slip_pips and spread columns missing or nan")
+            if model is None:
+                model = MODEL_SPREAD_PIPS
+            if live is not None:
+                excess, src = max(0.0, live - model), "spread_live"
+            elif cost_pips is not None:
+                excess, src = max(0.0, cost_pips - model), "cost_pips"
             else:
-                c = 0.0
-                if slip is None:
-                    notes.append("cost is spread-only: slip_pips missing or nan")
-                else:
-                    c -= COST_SLIP_WEIGHT * max(0.0, slip)
-                if live is None or model is None:
-                    notes.append("cost is slip-only: spread columns missing or nan")
-                else:
-                    c -= COST_SPREAD_WEIGHT * max(0.0, live - model)
+                excess, src = None, None
+            if slip is None and excess is None:
+                notes.append("cost omitted: no slip_pips, spread_pips_live or cost_pips")
+            else:
+                c = 0.0 if slip is None else -COST_SLIP_WEIGHT * max(0.0, slip)
+                if excess is not None:
+                    c -= COST_SPREAD_WEIGHT * excess
                 comp["cost"] = max(COST_FLOOR, c)
+                notes.append("cost source: slip=%s excess=%s (model %.2f)" % ("fill" if slip is not None else "absent", src or "absent", model))
     except Exception as e:  # last resort: hostile input must never propagate
         notes.append("scoring degraded: %s" % type(e).__name__)
     comp = {k: round(v, 4) for k, v in comp.items()}
@@ -344,7 +354,7 @@ def revert_candidates(rows, min_days=5):
 def _line(r):
     rew = _num(r.get("reward"))
     comps = r.get("reward_components")
-    lp = largest_penalty(comps) if isinstance(comps, dict) else None
+    lp = largest_penalty({k: v for k, v in comps.items() if k != "realized"}) if isinstance(comps, dict) else None   # r7: never realized P&L alone
     pen = "%s %.2f" % (lp, comps[lp]) if lp else "none"
     dq = r.get("decision_quality")
     bits = [str(dq) for dq in ([dq] if isinstance(dq, str) and dq else []) if dq != "unscored"]
@@ -389,7 +399,7 @@ def policy_memory(rows, limit=3, era="latest"):
 
     def pen(r):
         c = r.get("reward_components")
-        return largest_penalty(c) if isinstance(c, dict) else None
+        return largest_penalty({k: v for k, v in c.items() if k != "realized"}) if isinstance(c, dict) else None
 
     worst, seen = [], set()
     for r in sc:                                   # one day per distinct lesson, worst-first within each
