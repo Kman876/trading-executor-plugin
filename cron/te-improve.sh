@@ -25,7 +25,7 @@ touch "$IMP/$DAY.done"
 timeout 300 "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import datetime, dukas; d = datetime.date.fromisoformat(sys.argv[2]); dukas.download([("USDJPY", d, "BID"), ("USDJPY", d - datetime.timedelta(days=1), "BID")])' "${TE_RESEARCHER:-$HOME/trading-researcher}" "$DAY" >/dev/null 2>&1 || inc "price cache fetch for $DAY failed: setup_existed control will be INERT"
 [ "$NOCLOSE" = 1 ] && inc "te-close never ran by 16:00; $DAY analysed without it"
 BASE="$(git rev-parse HEAD)"; BR="auto/$DAY"
-git checkout -q -B "$BR"
+git checkout -q -B "$BR" || { inc "checkout -B $BR failed (retrying at the next hourly slot)"; rm -f "$IMP/$DAY.done"; git checkout -q -f main 2>/dev/null; exit 0; }
 P="$(sed -e "s|{{DAY}}|$DAY|g" -e "s|{{DEPLOY}}|$DEPLOY|g" -e "s|{{IMP}}|$IMP|g" -e "s|{{BRANCH}}|$BR|g" cron/improve-prompt.md)"
 # a retry must see why the last try was rejected, or all three repeat the same mistake. Empty on the first attempt. Bash substitution, not sed: the reason is free text.
 LF=""; [ -s "$IMP/$DAY.lastfail" ] && LF="The previous attempt tonight was rejected for this reason, fix exactly that: $(cat "$IMP/$DAY.lastfail")"
@@ -103,6 +103,7 @@ RWTMP="$(mktemp --suffix=.py)"
 git show "$BASE:executor/reward.py" > "$RWTMP" 2>/dev/null || : > "$RWTMP"   # BASE == main (checked above)
 LHTMP="$(mktemp --suffix=.py)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT" "$RWTMP" "$LHTMP"' EXIT
 git show "$BASE:scripts/label-history.py" > "$LHTMP" 2>/dev/null || : > "$LHTMP"
+export FINALTRY=$([ "$(cat "$IMP/$DAY.attempts" 2>/dev/null || echo 1)" -ge "${TE_IMPROVE_TRIES:-3}" ] && echo 1 || echo 0)   # last try: an uncomputable replay must not lose the day
 export LESSON="$(grep -h '^LESSON:' "$V" 2>/dev/null)" NEWTXT="$NEW"   # exported: the python below reads them from its environment
 WHY="$(python3 -I - "$IMP/learning-data.jsonl" "$DAY" "$SNAP/f" "$RWTMP" "$PY" "$PLUG" "$LHTMP" "$CTRL" "$RWL" <<'PYJSON'
 import csv, importlib.util, json, math, os, subprocess, sys
@@ -138,6 +139,7 @@ try:                                              # by path: -I drops PYTHONPATH
     spec = importlib.util.spec_from_file_location("reward", sys.argv[4])
     rw = importlib.util.module_from_spec(spec); spec.loader.exec_module(rw)
 except Exception as e: rw = e
+UNVER = []
 def setup_existed(day):
     """F13: did the mechanical z-fade rule see a signal that day? executor/baseline.py replays it (the venv python has pandas; this -I interpreter does not).
     True/False only on a computable replay; anything else (no bars yet, import or replay failure) -> None, and the flag is then NOT set: a wrong flag is worse than a missing one."""
@@ -188,10 +190,12 @@ def check(o):
         mech = classify(cell(f, "R"), cell(f, "mfe_R"), cell(f, "mae_R"))
         if o["decision_quality"] != mech: return "decision_quality=%r but the executor's measured R=%s mfe_R=%s mae_R=%s are %r under scripts/label-history.py's definition: use %s" % (o["decision_quality"], cell(f, "R"), cell(f, "mfe_R"), cell(f, "mae_R"), mech, mech)
     # the agent cannot assert its own score: recompute it from the row and the day's real fill
-    o = dict(o); o.pop("setup_existed", None)         # the agent cannot assert this flag either: only the wrapper's replay sets it
+    o = dict(o); o.pop("setup_existed", None); o.pop("reward_unverified", None)   # the agent cannot assert these flags either: only the wrapper sets them
     if o["traded"] is False:                      # R7: every label on a no-trade day, not just no_setup
         se = setup_existed(day)
-        if se is None: ctrl("setup_existed control INERT for %s: the mechanical replay is not computable (no price cache for the day), so a no-trade label is UNVERIFIED tonight" % day)
+        if se is None:                            # a missed setup would silently score 0.0 as no_setup: retry; on the last try keep the day but mark the row
+            if os.environ.get("FINALTRY") != "1": return "setup_existed replay not computable for %s: price cache missing; retrying" % day
+            UNVER.append(1); ctrl("setup_existed replay not computable for %s on the final attempt: row accepted but marked reward_unverified (a no-trade label is UNVERIFIED)" % day)
         else:
             o["setup_existed"] = se
             if not se and o["decision_quality"] != "no_setup": return "decision_quality=%r on a no-trade day but the mechanical replay found no setup on %s: the only fitting label is no_setup" % (o["decision_quality"], day)
@@ -223,7 +227,17 @@ for l in lines:
 if len(mine) > 1: print("learning-data.jsonl has %d rows for %s (the agent appended twice; one row per day)" % (len(mine), day)); sys.exit(1)
 if mine:                                          # last row wins if this ever relaxes
     why = check(mine[-1])
-    if why is None: sys.exit(0)
+    if why is None:
+        if UNVER or "reward_unverified" in mine[-1]:   # the wrapper owns this key: drop any agent-written one, set it only when the replay was uncomputable
+            row = {k: v for k, v in mine[-1].items() if k != "reward_unverified"}
+            if UNVER: row["reward_unverified"] = True
+            keep = []
+            for l in lines:
+                try: ok = json.loads(l).get("day") == day
+                except (ValueError, AttributeError): ok = False
+                keep.append(json.dumps(row, separators=(",", ":")) if ok else l)
+            open(sys.argv[1], "w").write("".join(l + "\n" for l in keep))
+        sys.exit(0)
 print(why); sys.exit(1)
 PYJSON
 )"; WRC=$?
@@ -256,7 +270,13 @@ if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
     # So a day that drops back below the threshold would still serve the old prior while the state said
     # WITHHELD. Withholding means the file must not be there at all.
     rm -f "$PM"
-    echo "WITHHELD as_of $DAY: $NF live fills < $PMN (TE_PM_MIN_FILLS); policy-memory.txt is removed, the live trader sees no prior" > "$IMP/policy-memory.state"; inc "policy memory WITHHELD: $NF live fills < $PMN"
+    # Lessons (not the reward-ranked block) must still reach the trader below the threshold; a failed/empty lessons call keeps the withholding.
+    PMT="$(mktemp "$PM.XXXXXX")"
+    if { echo "# as_of $DAY"; timeout "${TE_PM_TIMEOUT:-600}" "$PY" "$TE_PY" policy-memory --lessons-only 2>/dev/null; } > "$PMT" && [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"
+      echo "WITHHELD as_of $DAY: $NF live fills < $PMN (TE_PM_MIN_FILLS); reward-ranked prior withheld, policy-memory.txt holds the lessons section only" > "$IMP/policy-memory.state"
+    else rm -f "$PMT"
+      echo "WITHHELD as_of $DAY: $NF live fills < $PMN (TE_PM_MIN_FILLS); policy-memory.txt is removed, the live trader sees no prior" > "$IMP/policy-memory.state"; fi
+    inc "policy memory WITHHELD: $NF live fills < $PMN"
   else PMT="$(mktemp "$PM.XXXXXX")"
     PRC=0; { echo "# as_of $DAY"; timeout "${TE_PM_TIMEOUT:-600}" "$PY" "$TE_PY" policy-memory 2>/dev/null; PRC=$?; } > "$PMT"   # it took >2 min once: a hang must not hold the night
     if [ "$PRC" = 124 ]; then rm -f "$PMT"; inc "policy-memory regeneration timed out after ${TE_PM_TIMEOUT:-600}s; previous file kept"

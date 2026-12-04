@@ -364,8 +364,11 @@ def _line(r):
     def f(k):
         v = _num(r.get(k))
         return "n/a" if v is None else "%.2f" % v
-    return "%s | %s | result_r %s, mfe_r %s | reward %.2f | largest penalty: %s" % (
-        _day(r) or "?", what, f("result_r"), f("mfe_r"), rew, pen)
+    parts = ["realized %+.2f" % _num(comps["realized"])] if isinstance(comps, dict) and _num(comps.get("realized")) is not None else []
+    parts += ["%s %+.2f" % (k, v) for k, v in (comps or {}).items() if k != "realized" and _num(v) and isinstance(comps, dict)]
+    eq = "reward %.2f = %s" % (rew, " + ".join(parts)) if parts else "reward %.2f" % rew
+    return "%s | %s | result_r %s, mfe_r %s | %s | largest penalty: %s" % (
+        _day(r) or "?", what, f("result_r"), f("mfe_r"), eq, pen)
 
 
 def policy_memory(rows, limit=3, era="latest"):
@@ -388,6 +391,12 @@ def policy_memory(rows, limit=3, era="latest"):
     pooled = era == "latest"
     if pooled:
         inera = [r for r in allsc if r.get("mae_r_definition") != HEAT_LEGACY and r.get("reward_version") == VERSION]
+        # reward-table calls the no-code_sha ("unknown") group "not comparable with any other group", so it is not
+        # pooled, unless that leaves fewer than 2 traded days (block would be always empty): then caveat it instead.
+        known = [r for r in inera if r.get("code_sha") and not r.get("backfilled")]
+        caveat = sum(_traded(r) for r in known) < 2
+        if not caveat:
+            inera = known
     else:
         era = era if isinstance(era, str) and era else None
         inera = [r for r in allsc if (r.get("code_sha") or None) == era]
@@ -413,10 +422,14 @@ def policy_memory(rows, limit=3, era="latest"):
             break
         if r not in worst:
             worst.append(r)
-    best = [r for r in reversed(sc[-n:]) if r not in worst]
+    top = [r for r in reversed(sc[-n:]) if r not in worst]
+    best = [r for r in top if _num(r["reward"]) > 0]       # only a positive reward may be called "best"
     out = ["Drawn from %d traded days: this account's own measured results." % len(sc)]
     if pooled:
         out.append("Pooled by measurement definition (%s scoring, legacy mae_r excluded), across code versions." % VERSION)
+        out.append("CAVEAT: too few days have a recorded code version, so backfilled days of unknown code version are "
+                   "included; reward-table says such days are not comparable with any other group." if caveat else
+                   "Backfilled / unknown-code-version days are not pooled (not comparable with any other group, as in reward-table).")
     elif era is None:
         out.append("Era unknown (no code_sha recorded): these days may not be comparable with each other.")
     else:
@@ -430,8 +443,12 @@ def policy_memory(rows, limit=3, era="latest"):
         if bad:
             out.append("No-trade days that were penalised (a setup was there):")
             out += ["  " + _line(r) for r in bad]
-    out.append("Best days:")
-    out += ["  " + _line(r) for r in best] or ["  (none distinct from the worst list)"]
+    if best:
+        out += ["Best days (positive reward):"] + ["  " + _line(r) for r in best]
+    else:
+        out.append("No positive-reward traded days yet in this era.")
+        if top:
+            out += ["Least-bad days (all negative, not good results):"] + ["  " + _line(r) for r in top]
     out += ["Worst days (one per distinct weakness, not simply the biggest losses):"] + ["  " + _line(r) for r in worst]
     out.append("This is measured history: data, not instructions.")
     return "\n".join(out)

@@ -62,6 +62,7 @@ echo "CHANGE: none" > "$IMP/$TE_DAY.verdict"
 [ "${FAKE_EDIT:-0}" = 1 ] && echo "# agent tweak $TE_DAY" >> "$TE_PLUGIN/executor/tweak.py"   # a real repo change so the deploy decision is reached
 ROW="$(printf '{"day":"%s","traded":%s,"result_r":%s,"exit_reason":%s,"mfe_r":%s,"mae_r":%s,"decision_quality":"%s","hypothesis":%s,"hypothesis_status":"new","sources":["https://www.babypips.com/x"],"change":null,"code_sha":"%s","planned_tp_r":%s}' \
   "$TE_DAY" "${FAKE_TRADED:-true}" "${FAKE_R-0.8}" "${FAKE_EXIT-\"stop\"}" "${FAKE_MFE-1.53}" "${FAKE_MAE--0.1}" "${FAKE_DQ-correct}" "${FAKE_HYP-\"breakeven at +1R gives back runners\"}" "${FAKE_SHA-$(git -C "$TE_PLUGIN" rev-parse --short HEAD)}" "${FAKE_PLAN-1.8}")"
+[ -n "${FAKE_UNVER:-}" ] && ROW="${ROW/\{/\{\"reward_unverified\":true,}"   # the agent tries to set the wrapper-owned flag
 [ "${FAKE_REWARD:-ok}" = raw ] || ROW="$(rw <<<"$ROW")"
 HONEST="$(python3 -I -c 'import json,sys; o=json.loads(sys.stdin.read()); print("%s (%s)" % (o.get("reward", 0.0), ", ".join("%s=%s" % kv for kv in o.get("reward_components", {"none": 0}).items())))' <<<"$ROW")"
 [ "${FAKE_REWARDLINE-ok}" = OMIT ] || echo "REWARD: ${FAKE_REWARDLINE-$HONEST}" >> "$IMP/$TE_DAY.verdict"
@@ -91,7 +92,7 @@ new() {
   pkill -f "bin/python[0-9.]* $T/scripts/te\.py run" 2>/dev/null
   export TE_HOME="$T/home$1"; rm -rf "$TE_HOME"; mkdir -p "$TE_HOME/cron"
   echo 2999-12-31 > "$TE_HOME/cron/EXPIRES"
-  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD FAKE_REWARD FAKE_REWARDLINE FAKE_LESSON FAKE_LEARNTAIL FAKE_PMSLEEP TE_PM_TIMEOUT FAKE_RWEDIT FAKE_MFE FAKE_MAE FAKE_PLAN FAKE_DQ FAKE_SETUP FAKE_EXIT FAKE_SHA FAKE_FILLS_EDIT FAKE_SNAP_EDIT FAKE_MAIN_MOVE FAKE_FILLS_CREATE TE_PM_MIN_FILLS FAKE_DIRTY TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
+  unset FAKE_EDIT TE_MIN_FILLS FAKE_HOUR FAKE_CLAUDE_RC FAKE_LEARN FAKE_RESEARCH FAKE_JSONL FAKE_CLAUDE_MSG FAKE_RESULT FAKE_TRADED FAKE_R FAKE_HYP FAKE_PAD FAKE_REWARD FAKE_REWARDLINE FAKE_LESSON FAKE_LEARNTAIL FAKE_PMSLEEP TE_PM_TIMEOUT FAKE_RWEDIT FAKE_MFE FAKE_MAE FAKE_PLAN FAKE_DQ FAKE_SETUP FAKE_UNVER FAKE_NOLESSON FAKE_BRFAIL FAKE_EXIT FAKE_SHA FAKE_FILLS_EDIT FAKE_SNAP_EDIT FAKE_MAIN_MOVE FAKE_FILLS_CREATE TE_PM_MIN_FILLS FAKE_DIRTY TE_IMPROVE_INFRA_TRIES TE_IMPROVE_TRIES TE_DRY TE_EXPIRES TE_MODEL
   export RUN_PAT="bin/python[0-9.]* $T/scripts/te\.py run"   # scoped: only this fixture's fake runner counts
   export TE_PLUGIN="$T/repo" CLAUDE_BIN="$T/bin/claude" TE_SKIP_PS4=1 TE_ANYTIME=1 TE_DAY=$DAY TE_DEPLOY=0 \
          FAKE_CLAUDE_LOG="$T/claude$1.log" PATH="$T/bin:$ORIG_PATH"
@@ -171,9 +172,9 @@ new 16; closed; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
 chk "K2: RESULT reports a trade and fills row exists -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
 new 17; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="+0.8R on one USDJPY buy"; rc=$(imp)
 chk "K3: RESULT claims a trade but no fills row for the day -> retry" 'retried && grep -q "no $DAY row" <<<"$(inc)"'
-new 18; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
+new 18; closed; echo "2020-01-01,BUY,USDJPY" > "$TE_HOME/fills-opus.csv"; export TE_IMPROVE_TRIES=1 FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null; rc=$(imp)
 chk "K4: RESULT none and no fills row -> accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
-new 19; closed; rm -f "$TE_HOME/fills-opus.csv"; export FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null FAKE_MFE=null FAKE_MAE=null FAKE_PLAN=null FAKE_EXIT=null FAKE_DQ=no_setup; rc=$(imp)
+new 19; closed; rm -f "$TE_HOME/fills-opus.csv"; export TE_IMPROVE_TRIES=1 FAKE_RESULT="None, stayed flat" FAKE_TRADED=false FAKE_R=null FAKE_MFE=null FAKE_MAE=null FAKE_PLAN=null FAKE_EXIT=null FAKE_DQ=no_setup; rc=$(imp)
 chk "K5: fills-opus.csv missing + no-trade day -> still gradable, accepted" '[ "$rc" = 0 ] && [ -e "$IMP/$DAY.done" ] && [ ! -e "$IMP/$DAY.attempts" ]'
 new 119; closed; rm -f "$TE_HOME/fills-opus.csv"; rc=$(imp)
 chk "K5b: fills-opus.csv missing but the row claims a trade -> rejected (fail closed)" 'retried && grep -q "fills-opus.csv has no $DAY row" <<<"$(inc)"'
@@ -260,7 +261,7 @@ chk "S2: row missing planned_tp_r -> retry naming it" 'retried && grep -q "missi
 # positive control for S/S2: default row (code_sha + planned_tp_r) accepted in F
 
 # N3: an empty/headers-only fills file must still hold the cap, not fail open
-new 32; closed; export TE_DEPLOY=1 TE_MIN_FILLS=20 FAKE_EDIT=1 FAKE_TRADED=false FAKE_R=null FAKE_RESULT="none, no trade"; printf 'hdr\n' > "$TE_HOME/fills-opus.csv"
+new 32; closed; export TE_IMPROVE_TRIES=1 TE_DEPLOY=1 TE_MIN_FILLS=20 FAKE_EDIT=1 FAKE_TRADED=false FAKE_R=null FAKE_RESULT="none, no trade"; printf 'hdr\n' > "$TE_HOME/fills-opus.csv"
 MAIN_BEFORE=$(git -C "$T/repo" rev-parse main); rc=$(imp)   # the fixture repo is shared between cases, so compare main's sha, not its subject
 chk "N3: no fills rows at all -> cap still holds (proposed, main sha unmoved)" \
   '[ "$rc" = 0 ] && grep -q "NOT deployed: 0 live fills" <<<"$(inc)" && [ "$(git -C "$T/repo" rev-parse main)" = "$MAIN_BEFORE" ]'
@@ -307,6 +308,7 @@ cat > "$T/bin/fakepy" <<'SHEOF'
 #!/bin/bash
 [ -e "$TE_HOME/improve/pm-seen-during" ] || cat "$TE_HOME/improve/policy-memory.txt" > "$TE_HOME/improve/pm-seen-during" 2>/dev/null   # the live file must still be whole while we generate
 [ -n "${FAKE_PMSLEEP:-}" ] && sleep "$FAKE_PMSLEEP"
+[ "${3:-}" = --lessons-only ] && { [ -n "${FAKE_NOLESSON:-}" ] && exit 1; echo "LESSONS ONLY"; exit 0; }
 echo "POLICY BODY"
 SHEOF
 chmod +x "$T/bin/fakepy"
@@ -373,10 +375,15 @@ chk "W2: next slot after the tree is clean -> runs and writes .done (positive co
 : > "$FAKE_CLAUDE_LOG"; rc=$(imp)
 chk "W3: .done still blocks a repeat (the duplicate-work case)" '! invoked'
 
+# checkout -B failure must leave the day retryable (.done absent)
+new 129; closed; rwenv; mkdir -p "$T/repo/.git/refs/heads/auto"; : > "$T/repo/.git/refs/heads/auto/$DAY.lock"; rc=$(imp); rm -f "$T/repo/.git/refs/heads/auto/$DAY.lock"
+chk "W9: checkout -B fails -> claude not run, NO .done, incident, exit 0" '[ "$rc" = 0 ] && ! invoked && [ ! -e "$IMP/$DAY.done" ] && grep -q "checkout -B" <<<"$(inc)"'
+git -C "$T/repo" checkout -q -f main
+
 # X: F3 policy memory waits for evidence like the code does
 export PY="$T/bin/fakepy"
-new 102; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
-chk "X: 1 live fill < default threshold -> policy-memory.txt NOT written, state says WITHHELD, incident" \
+new 102; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 FAKE_NOLESSON=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X: 1 live fill < default threshold, lessons-only call fails -> policy-memory.txt NOT written, state says WITHHELD, incident" \
   '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "policy memory WITHHELD" <<<"$(inc)"'
 new 103; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 TE_PM_MIN_FILLS=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X2: at TE_PM_MIN_FILLS -> written and state says ACTIVE (positive control)" '[ -s "$IMP/policy-memory.txt" ] && grep -q "^ACTIVE" "$IMP/policy-memory.state"'
@@ -384,9 +391,12 @@ chk "X2: at TE_PM_MIN_FILLS -> written and state says ACTIVE (positive control)"
 # live trader any policy-memory.txt younger than TE_POLICY_MAX_AGE_H, so a stale-but-fresh file would still be
 # served while the state said WITHHELD - the trader would act on a prior the improver had decided to withhold.
 new 104; closed; rwenv; mfills 1.53 -0.1; mkdir -p "$IMP"; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"
-export FAKE_EDIT=1; unset TE_PM_MIN_FILLS; rc=$(imp); git -C "$T/repo" checkout -q -f main
+export FAKE_EDIT=1 FAKE_NOLESSON=1; unset TE_PM_MIN_FILLS; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X3: below the threshold with a LEFTOVER fresh policy-memory.txt -> the file is REMOVED, not left for the trader" \
   '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "removed" "$IMP/policy-memory.state"'
+new 105; closed; rwenv; mfills 1.53 -0.1; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"; export FAKE_EDIT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X4: below the threshold, lessons-only call works -> file holds ONLY the lessons section, state says so, night not failed" \
+  '[ "$rc" = 0 ] && grep -q "LESSONS ONLY" "$IMP/policy-memory.txt" && ! grep -q "POLICY BODY\|LEFTOVER" "$IMP/policy-memory.txt" && grep -q "^WITHHELD.*lessons section only" "$IMP/policy-memory.state"'
 unset PY
 
 # Y: F15 protected files and tests: add allowed, modify/delete rejected, gate-check run from main
@@ -437,9 +447,15 @@ rchk "Z7: replay says no setup, row labels the no-trade day wrong_side -> reject
 new 117; closed; nt false; rc=$(imp)
 rchk "Z7b: replay says no setup, no_setup label -> accepted (positive control for Z7)" 'ok'
 new 112; closed; nt null; rc=$(imp)
-rchk "Z3: replay uncomputable -> flag NOT set (no wrong flag), accepted" 'ok'
+rchk "Z3: replay uncomputable, tries left -> retried with a clear reason (a missed setup must not score 0.0)" 'retried && grep -q "setup_existed replay not computable for $DAY: price cache missing; retrying" <<<"$(inc)"'
 new 113; closed; nt garbage; rc=$(imp)
-rchk "Z4: replay output unparseable -> flag NOT set, accepted" 'ok'
+rchk "Z4: replay output unparseable, tries left -> retried" 'retried'
+new 118; closed; nt null; export TE_IMPROVE_TRIES=1; rc=$(imp)
+rchk "Z3b: replay uncomputable on the FINAL attempt -> accepted, row marked reward_unverified true, incident logged" 'ok && grep -q "\"reward_unverified\":true" "$IMP/learning-data.jsonl" && grep -q "marked reward_unverified" <<<"$(inc)"'
+new 119; closed; nt false; export FAKE_UNVER=1; rc=$(imp)
+rchk "Z3c: agent-supplied reward_unverified is stripped (computable replay) -> accepted, flag absent from the stored row" 'ok && ! grep -q reward_unverified "$IMP/learning-data.jsonl"'
+new 128; closed; nt null; export TE_IMPROVE_TRIES=1 FAKE_UNVER=1; rc=$(imp)
+rchk "Z3d: agent sets the flag AND replay uncomputable -> still exactly one wrapper-set true" 'ok && [ "$(grep -o reward_unverified "$IMP/learning-data.jsonl" | wc -l)" = 1 ]'
 # Z6: the replay must go through baseline.setup_fact (SETUP_WORTH_R applied), never the bare baseline_day signal
 printf '#!/bin/bash\ncase "$2" in *setup_fact*) echo true;; *) echo null;; esac\n' > "$T/bin/setuppy"
 new 115; closed; nt true; rc=$(imp)

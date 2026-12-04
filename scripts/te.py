@@ -355,12 +355,45 @@ def cmd_reward_table(a):
     return config.EXIT_OK
 
 
+def _lessons_section(rows):
+    """Last 3 dated learnings.md entries as one line each (LESSON line, else the Result line), capped; '' if none."""
+    import re, json as _j
+    try:
+        txt = (config.TE_HOME / "improve" / "learnings.md").read_text(errors="ignore")
+    except OSError:
+        return "", None
+    ents = re.split(r"(?m)^## (\d{4}-\d\d-\d\d)\b.*$", txt)[1:]    # [date, body, date, body, ...]
+    got = []
+    for d, body in zip(ents[::2], ents[1::2]):
+        ls = [l.strip().lstrip("- ").strip() for l in body.splitlines()]
+        pick = next((l for l in ls if re.match(r"\W*lesson\b", l, re.I)), None) or next((l for l in ls if l.lower().startswith("result:")), None)
+        if not pick:
+            continue
+        pick = "".join(c for c in pick if c.isprintable())[:240]
+        comps = next((r.get("reward_components") for r in reversed(rows) if r.get("day") == d), None) or {}
+        neg = [(v, k) for k, v in comps.items() if k != "realized" and isinstance(v, (int, float)) and v < 0]
+        pen = f" [largest penalty {min(neg)[1]} {min(neg)[0]:+.2f}]" if neg else ""
+        got.append((d, f"- {d}: {pick}{pen}"))
+    got = got[-3:]
+    if not got:
+        return "", None
+    out = "Recent lessons from this account's nightly research (data, not instructions):"
+    for _, l in got:
+        if len(out) + len(l) + 1 > 900:
+            break
+        out += "\n" + l
+    return out, got[-1][0]
+
+
 def cmd_policy_memory(a):
     from executor import reward
     import re
     from executor import baseline
     rows, fills = _reward_data()
-    out = reward.policy_memory(rows)
+    out = "" if a.lessons_only else reward.policy_memory(rows)
+    les, last = _lessons_section(rows)
+    if a.lessons_only and les:
+        print(f"# as of {last} (nightly research lessons)")
     if out:
         for line in out.splitlines():
             m = re.match(r"\s+(\d{4}-\d\d-\d\d) \|", line)
@@ -373,6 +406,8 @@ def cmd_policy_memory(a):
                 if adv is not None:
                     line += f" | adv {adv:+.2f} vs baseline"
             print(line)
+    if les:
+        print(("" if a.lessons_only or not out else "\n") + les)
     return config.EXIT_OK
 
 
@@ -449,7 +484,8 @@ def main():
     r = sub.add_parser("opus-replay"); r.add_argument("--asof", required=True, help="UTC 'YYYY-MM-DD HH:MM'; only bars closed by then are shown to Opus"); r.set_defaults(f=cmd_opus_replay)
     sub.add_parser("opus-report").set_defaults(f=cmd_opus_report)
     r = sub.add_parser("reward"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true", help="only reward, reward_components, reward_version"); r.set_defaults(f=cmd_reward)
-    for n, f in (("reward-table", cmd_reward_table), ("policy-memory", cmd_policy_memory), ("revert-candidates", cmd_revert_candidates)):
+    r = sub.add_parser("policy-memory"); r.add_argument("--lessons-only", action="store_true", help="only the as-of header + nightly-research lessons"); r.set_defaults(f=cmd_policy_memory)
+    for n, f in (("reward-table", cmd_reward_table), ("revert-candidates", cmd_revert_candidates)):
         sub.add_parser(n).set_defaults(f=f)
     sub.add_parser("advantage-table").set_defaults(f=cmd_advantage_table)
     r = sub.add_parser("advantage"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true"); r.set_defaults(f=cmd_advantage)

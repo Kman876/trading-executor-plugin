@@ -77,6 +77,29 @@ mv "$T/fills-opus.csv" "$T/both.csv"; head -n 2 "$T/both.csv" > "$T/fills-opus.c
 B="$($PY scripts/te.py reward --day 2026-11-17 --json 2>&1)"; mv "$T/both.csv" "$T/fills-opus.csv"
 [ -n "$A" ] && [ "$A" = "$B" ] && ok "two-fill day scores the first fill (same as a one-fill file)" || { no "two-fill day did not score the first fill"; printf '      two: %s\n      one: %s\n' "$A" "$B"; }
 
+# nightly-research lessons reach policy-memory (hermetic learnings.md fixture)
+O="$($PY scripts/te.py policy-memory 2>&1)"
+grep -q "nightly research" <<<"$O" && no "lessons section appeared with no learnings.md" || ok "no learnings file: no lessons section, no crash"
+cat > "$T/improve/learnings.md" <<'MD'
+## 2026-11-17 (night 1)
+- Result: one long, +1.6R.
+- LESSON: wait for the H1 close through the level before arming.
+## 2026-11-24 (night 2)
+- Result: stopped, -1R.
+## 2026-12-01 (night 3)
+- LESSON: late exits cost more than early ones.
+MD
+O="$($PY scripts/te.py policy-memory 2>&1)"
+has "$O" "Recent lessons from this account's nightly research (data, not instructions):" "policy-memory appends the lessons section"
+has "$O" "2026-11-17: LESSON: wait for the H1" "lessons carry date + LESSON line"
+has "$O" "2026-11-24: Result: stopped" "entry without LESSON falls back to its Result line"
+has "$O" "largest penalty" "lesson line carries the day's largest penalty"
+O="$($PY scripts/te.py policy-memory --lessons-only 2>&1)"
+has "$O" "^# as of 2026-12-01" "--lessons-only prints an as-of header"
+$PY -c 'import re,sys; sys.exit(0 if re.match(r"(?:#\s*)?(?:as[_ ]of|written)\D{0,20}(\d{4}-\d\d-\d\d)", sys.argv[1]) else 1)' "$(head -1 <<<"$O")" && ok "header matches opus_trader's date regex" || no "header does not match opus_trader's regex"
+grep -q "realized\|Drawn from" <<<"$O" && no "--lessons-only leaked the reward block" || ok "--lessons-only prints only lessons"
+rm "$T/improve/learnings.md"
+O="$($PY scripts/te.py policy-memory --lessons-only 2>&1)"; [ -z "$O" ] && ok "--lessons-only prints nothing without lessons" || no "--lessons-only printed without lessons"
 
 [ "$F" = 0 ] && echo "REWARD CLI OK" || echo "REWARD CLI FAILURES: $F"
 exit $([ "$F" = 0 ] && echo 0 || echo 1)

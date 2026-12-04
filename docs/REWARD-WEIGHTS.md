@@ -1,9 +1,16 @@
 # Reward constants: what the data says (council F9)
 
 Evidence script: `scripts/calibrate-weights.py` (read-only, re-runnable). Dataset: `scripts/label-history.py` over the cached Dukascopy USDJPY M5 history:
-35,360 signals + 9 no-signal sessions over 2,668 London sessions (2,659 with a signal), 10.2 years. Output of the run quoted here is saved by the script's author at
-`/tmp/claude-1000/-home-kaif/863fd230-2f58-4f43-b2d4-adb3542c9d1c/scratchpad/calib-out.txt` (dataset: `.../label-history-calib.jsonl`); rerun with
+35,360 signals + 9 no-signal sessions over 2,668 London sessions (2,659 with a signal), 10.2 years. The raw calibration output (`calib-out.txt`) and the labelled dataset (`label-history-calib.jsonl`) are not kept in the repo; regenerate with `scripts/label-history.py`, then
 `../trading-researcher/.venv/bin/python scripts/calibrate-weights.py <jsonl>`.
+
+## What is live now (reward version r7, `executor/reward.py` and `executor/baseline.py`)
+
+- Reward = realized R (clipped to +-3.0, `CLIP_REALIZED`) plus process penalties (decision, heat, giveback, cost); the day total is clipped to +-3.0 (`CLIP_TOTAL`). "Largest penalty" in the report and policy memory is picked from the penalty components only and EXCLUDES `realized`, so a bad day is never summarised as "realized P&L" alone.
+- Cost: slip + max(0, spread_pips_live - 1.0 model), weights 0.07 each, floor -0.5 (details below).
+- Advantage (`baseline.advantage()`): `advantage` = Opus total minus mechanical-baseline total, both EXCLUDING the cost component. `advantage_incl_cost` is a separate field = Opus total (real cost) minus baseline total (baseline pays no cost). Either is None, with a `reason`, if the baseline or the Opus row is unknown; never 0.0.
+- Baseline trade: first signal of the session, model spread, no slippage, flat at session end. Its planned TP (for the giveback gate) is the Opus row's `planned_tp_r` when positive, else `CONFIRM_RR = 2.5` (`executor/opus_trader.py`). `SETUP_WORTH_R = 0.25` is the baseline result at or above which a setup counts as worth taking (`missed`).
+- Other live constants: DECISION below, HEAT_THRESHOLD 0.9 / HEAT_PENALTY -0.10 (heat is skipped when the trade exited on its stop), GIVEBACK_PLAN_FRAC 0.4 / GIVEBACK_WEIGHT 0.5 / GIVEBACK_FLOOR -0.5, WRONG_SIDE_REALIZED_MAX -1.0, UNKNOWN_LABEL_PENALTY -0.75.
 
 ## Read these three limits before any number below
 
@@ -42,8 +49,7 @@ Question asked: is 0.9 picking out doomed trades or ordinary noise? Measured:
 - The real finding is **redundancy**: 89% of the trades this fires on are already stop-outs, already scored -1R realized and -0.75 wrong_side. The heat penalty is a third charge for the
   same failure. The only trades where it adds information are the 1,634 survivors, and among the winners it hits (about 2.6% of heat trades, roughly 1% of signals) it is rare.
 - There is no natural breakpoint at 0.9: win rate falls smoothly 76% / 41% / 24% / 0% across 0.5 / 0.9 / 1.0 bands. 0.9 is a defensible "within 10% of the stop", not a measured knee.
-Verdict: **keep 0.9 and -0.10; documented as arbitrary-but-harmless.** Recommended code change for the orchestrator (not made here): apply the heat penalty only when the trade did
-NOT exit on its stop, because on stopped trades it double-counts. If a value must move, 0.9 -> 1.0 would be equivalent to "stopped only" and is NOT recommended; the data prefers the
+Verdict: **keep 0.9 and -0.10; documented as arbitrary-but-harmless.** The gate is live in `reward.py`: the heat penalty applies only when the trade did NOT exit on its stop, because on stopped trades it double-counts. If a value must move, 0.9 -> 1.0 would be equivalent to "stopped only" and is NOT recommended; the data prefers the
 non-stopped gate. Expected effect of the gate on the mean: removes -0.10 from about 38% of signals. For Opus the assumption is that its stops are also ~1R-wide and mostly hit.
 
 ### Giveback gate = 40% of planned_tp_r, GIVEBACK_WEIGHT 0.5, GIVEBACK_FLOOR -0.5
@@ -55,14 +61,14 @@ Verdict: **the data does not settle the 0.4 gate or the 0.5 weight; keep both.**
 of the number. The 0.5 weight and -0.5 floor are the same kind of choice as the DECISION values: ordering constraints (milder than wrong_side, no double-count beyond the floor).
 Revisit once there are live fills with a real planned_tp_r (the live Opus path); that is the only data that can calibrate it.
 
-### COST_SLIP_WEIGHT = 0.05 and COST_SPREAD_WEIGHT = 0.05 (R per pip), COST_FLOOR -0.5
-Data: slippage is not in the dataset; the historic spread is the flat model value 0.5 pip in every row (p5 = p99), so "spread over model" is 0 by construction. These two cannot be
-calibrated, only unit-checked. The unit check does disagree with the comment "1 pip is about 5% of a 1R stop": the stop is 13.55 pips at the median (p25 9.5, p75 20.1, p95 34.1; mean 16.2),
-so 1 pip = **0.074R at the median** (0.105R at p25, 0.050R at p75). 0.05 is the value for a 20-pip stop, the 75th percentile, so it under-charges a typical trade by about a third.
-Spread itself costs a median 0.037R (p95 0.081R) per trade at the model 0.5 pip.
-Recommendation: if kept as a constant, **raise both from 0.05 to 0.07** (the median conversion; this is a measured number, not a hunch). Better, and the actual fix, is to convert per trade:
-penalty = pips / stop_pips (R), which needs no constant. Neither is applied here. If neither is wanted, keep 0.05 knowing it is the p75-stop figure and slightly lenient. This holds only if
-the live stop width distribution matches the historic one (live stop = 3 ATR of the signal bar, same rule).
+### COST_SLIP_WEIGHT = 0.07 and COST_SPREAD_WEIGHT = 0.07 (R per pip), COST_FLOOR -0.5 (LIVE, reward version r7)
+Live now (`executor/reward.py`): cost = -0.07 * max(0, slip_pips) - 0.07 * max(0, spread_pips_live - model), floored at -0.5. A missing `slip_pips` counts as 0. `model` is the fill's
+`spread_pips_model` if present, else `MODEL_SPREAD_PIPS = 1.0` (nan on every live row, so 1.0 is what applies). If `spread_pips_live` is absent it falls back to `cost_pips - model`;
+if slip, live spread and cost_pips are all absent, cost is omitted and a note says so. The source is recorded in the score notes.
+Why 0.07: the data cannot calibrate these (slippage is not in the dataset; the historic spread is the flat 0.5 pip in every row, so "spread over model" is 0 by construction), but the
+unit check shows the old 0.05 was wrong. The stop is 13.55 pips at the median (p25 9.5, p75 20.1, p95 34.1; mean 16.2), so 1 pip = **0.074R at the median** (0.105R at p25, 0.050R at p75).
+0.05 was the 20-pip-stop (p75) figure and under-charged a typical trade by about a third; 0.07 is the median conversion. This holds only if the live stop width matches the historic one
+(3 ATR of the signal bar). Not done: per-trade conversion pips / stop_pips, which would need no constant.
 
 ## Summary table
 
@@ -70,21 +76,21 @@ the live stop width distribution matches the historic one (live stop = 3 ATR of 
 |---|---|---|---|
 | DECISION wrong_side / early / late | -0.75 / -0.15 / -0.15 | wrong_side 32.6% of signals, avg drag -0.29/signal; severity not measurable | keep, ordering rationale |
 | DECISION missed | -0.40 | not derivable from prices | keep, no data |
-| HEAT_THRESHOLD | 0.9 | separates doomed (2.6% win) from rest (62%); 89% already stopped; survivors win 24% | keep; recommend gating to non-stopped exits |
-| HEAT_PENALTY | -0.10 | double-counts stopped trades | keep value, apply gate |
+| HEAT_THRESHOLD | 0.9 | separates doomed (2.6% win) from rest (62%); 89% already stopped; survivors win 24% | keep; gated to non-stopped exits (live) |
+| HEAT_PENALTY | -0.10 | double-counts stopped trades | keep value; gate applied (live) |
 | giveback gate 0.4 / weight 0.5 / floor -0.5 | as is | 37-82% of reachers give back 40%+ depending on unknown T, no knee | keep; recalibrate on live planned_tp_r |
-| COST_SLIP / COST_SPREAD | 0.05 / 0.05 | 1 pip = 0.074R median stop; slippage absent | raise to 0.07, or divide by stop_pips |
+| COST_SLIP_WEIGHT / COST_SPREAD_WEIGHT | 0.07 / 0.07 (live, r7) | 1 pip = 0.074R median stop; slippage absent | applied; cost = slip + max(0, spread_live - 1.0 model) |
 
 ## Round 5 dispositions (intentional, not bugs)
 
 - LUCK_CAPPED: realized = min(r, -1.0) for wrong_side/unknowable creates a step at -0.5R versus scratch. Intended: a wrong-side trade escaping small is luck, not skill.
 - late (-0.15) plus giveback on the same breakeven exit is not double counting: late prices entry timing, giveback prices exit management.
 - Setup detection (as-of replay, no_setup label) is long-only: only directions the trader is allowed to take count as a setup.
-- Advantage signal: `te.py advantage-table` = Opus reward minus the mechanical-baseline reward per day. It grades WAIT days comparatively and is the basis for any counterfactual claim (quote the baseline number). The improver targets the largest non-realized penalty or most negative advantage, not realized R alone on <20 fills.
+- Advantage signal: `te.py advantage-table` = Opus reward minus the mechanical-baseline reward per day (see "What is live now"). It grades WAIT days comparatively and is the basis for any counterfactual claim (quote the baseline number). The improver targets the largest non-realized penalty or most negative advantage, not realized R alone on <20 fills.
 
 ## Round 6 dispositions
 
-- Traded-day decision labels are derived from the fill's path (R, MFE, MAE) via `scripts/label-history.py` classify(). They grade the outcome shape, not the call in isolation. The outcome-neutral measure of the call is ADVANTAGE versus the mechanical baseline (decision-only, cost excluded; being changed this round in `executor/baseline.py`), and the improver is told to use advantage as the primary target.
+- Traded-day decision labels are derived from the fill's path (R, MFE, MAE) via `scripts/label-history.py` classify(). They grade the outcome shape, not the call in isolation. The outcome-neutral measure of the call is ADVANTAGE versus the mechanical baseline (decision-only, cost excluded; live in `executor/baseline.py`), and the improver is told to use advantage as the primary target.
 - The `missed` penalty on no-trade days uses the baseline's first-signal result (>= 0.25R). It is therefore a hindsight REGRET signal, deliberately asymmetric (skipping a losing setup scores 0). Advantage is the as-of-neutral comparison; the label must not be described as an as-of judgement.
-- Cost now scores from live spread (`spread_pips_live` minus the model spread), because `slip_pips` and `spread_pips_model` were never populated (`reward.py` being fixed this round).
+- Cost scores from live spread (`spread_pips_live` minus the model spread, floor 0), because `slip_pips` and `spread_pips_model` were never populated (live since r7).
 - Component totals are now split traded / no-trade.

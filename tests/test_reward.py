@@ -1,4 +1,5 @@
 """Reward r3: every component with its number spelled out, clipping, degradation on hostile rows, era grouping."""
+import re
 import math
 import _util
 from _util import check
@@ -200,8 +201,8 @@ mix = [R("2026-11-01", "old", -2.0), R("2026-11-02", "old", -2.0), R("2026-11-03
 pmx = reward.policy_memory(mix, era="new")
 check("F1 policy_memory uses only the requested era and says what it excluded",
       "2 traded days" in pmx and "-2.00" not in pmx and "2026-11-01" not in pmx and "3 scored days from other" in pmx and "(new)" in pmx, pmx)
-check("r6 default pools across shas of the same definition: 3 shas, 5 traded days, non-empty",
-      "5 traded days" in reward.policy_memory(mix) and "Pooled by measurement" in reward.policy_memory(mix))
+check("r6 default pools across shas of the same definition: 2 known shas, 4 traded days (the no-sha day is not pooled), non-empty",
+      "4 traded days" in reward.policy_memory(mix) and "2026-11-05" not in reward.policy_memory(mix) and "Pooled by measurement" in reward.policy_memory(mix))
 leg = [R("2026-11-0%d" % i, "s%d" % i, -1.0, mae_r_definition=reward.HEAT_LEGACY) for i in (1, 2, 3)]
 check("r6 legacy-definition rows are excluded from the default pool and counted",
       reward.policy_memory(leg) == "" and "3 traded days" in reward.policy_memory(mix[:2] + leg + [R("2026-11-09", "z", 0.0)])
@@ -246,7 +247,7 @@ N = lambda d, rew=0.0: dict(day=d, code_sha="e", reward=rew, reward_version=rewa
                             reward_components={"realized": 0.0, "decision": rew})
 mixed = [T("2026-12-01", -0.5), T("2026-12-02", -0.9), N("2026-12-03"), N("2026-12-04"), N("2026-12-05"), N("2026-12-06")]
 pmn = reward.policy_memory(mixed)
-best = pmn.split("Best days:")[1].split("Worst days")[0]
+best = re.split(r"Best days|Least-bad days|No positive-reward", pmn)[-1].split("Worst days")[0]
 check("R5 DECISIVE: a 0.0 no-trade day never appears among best days ahead of a traded day",
       all(d not in best for d in ("2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06")) and "2026-12-01" in pmn, pmn)
 check("R5 policy_memory says no-trade days are separate and unranked, counts them",
@@ -254,7 +255,7 @@ check("R5 policy_memory says no-trade days are separate and unranked, counts the
 check("R5 only no-trade days -> nothing to rank, empty block", reward.policy_memory([N("2026-12-0%d" % i) for i in range(1, 5)]) == "")
 pmp = reward.policy_memory(mixed + [N("2026-12-07", -0.4)])
 check("R5 a penalised no-trade day is shown apart, not in best/worst", "were penalised" in pmp and pmp.count("reward -0.40") == 1
-      and "2026-12-07" not in pmp.split("Best days:")[1], pmp)
+      and "2026-12-07" not in re.split(r"Best days|Least-bad days|No positive-reward", pmp)[-1].split("Worst days")[0], pmp)
 tm = reward.table(mixed)[0]
 check("R5 table mean is traded-only (-0.7), not diluted to -0.233 by zeros; counts reported apart",
       tm["mean"] == -0.7 and tm["traded_days"] == 2 and tm["no_trade_days"] == 4 and tm["no_trade_mean"] == 0.0 and tm["days"] == 6)
