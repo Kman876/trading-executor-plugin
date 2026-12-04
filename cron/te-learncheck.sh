@@ -267,8 +267,8 @@ RWD="$(printf '%s\n' "$RWD" | grep -v '^SCORED:\|^VERDICT: \|^BASE:\|^MONEY:')"
 NF=$(tail -n +2 "$FILLS" 2>/dev/null | grep -vic ',True,'); NF="${NF:-0}"; MINF="${TE_MIN_FILLS:-20}"
 if [ "$NF" -lt "$MINF" ]; then HYP="$HYP"$'\n'"Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill $MINF (currently $NF; ${SCORED:-0} scored days). It records and suggests only; nothing changes by itself."
 else HYP="$HYP"$'\n'"Mode: LIVE - auto-deploy enabled ($NF fills, threshold $MINF; ${SCORED:-0} scored days). It may apply its own fixes."; fi
-# policy memory state: the trader (opus_trader.py) reads improve/policy-memory.txt and ignores it when missing, empty or older than TE_POLICY_MAX_AGE_H (48): report that same test
-PM="$IMP/policy-memory.txt"; PMAGE="${TE_POLICY_MAX_AGE_H:-48}"
+# policy memory state: the trader (opus_trader.py) reads improve/policy-memory.txt and ignores it when missing, empty or older than TE_POLICY_MAX_AGE_H (72): report that same test
+PM="$IMP/policy-memory.txt"; PMAGE="${TE_POLICY_MAX_AGE_H:-72}"
 if [ -s "$PM" ] && [ -z "$(find "$PM" -mmin +$((PMAGE*60)) 2>/dev/null)" ]; then HYP="$HYP"$'\n'"Policy memory: ON - tonight's 02:00 trader IS being shown its past scored days."
 else HYP="$HYP"$'\n'"Policy memory: OFF - the trader is NOT being shown past scored days (file missing, empty or older than ${PMAGE}h)."; fi
 # te-improve.sh's own statement of intent (ACTIVE/WITHHELD). It never deletes an old .txt, so a WITHHELD state with a still-fresh file means the trader IS fed a prior the wrapper meant to withhold: say so

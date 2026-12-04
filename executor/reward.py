@@ -424,11 +424,11 @@ def policy_memory(rows, limit=3, era="latest"):
             worst.append(r)
     top = [r for r in reversed(sc[-n:]) if r not in worst]
     best = [r for r in top if _num(r["reward"]) > 0]       # only a positive reward may be called "best"
-    out = ["Drawn from %d traded days: this account's own measured results." % len(sc)]
+    out = ["Drawn from %d traded day%s: this account's own measured results." % (len(sc), "" if len(sc) == 1 else "s")]
     if pooled:
         out.append("Pooled by measurement definition (%s scoring, legacy mae_r excluded), across code versions." % VERSION)
         out.append("CAVEAT: too few days have a recorded code version, so backfilled days of unknown code version are "
-                   "included; reward-table says such days are not comparable with any other group." if caveat else
+                   "mixed into the ranking below, so its order is ROUGH: reward-table keeps them apart for that reason." if caveat else
                    "Backfilled / unknown-code-version days are not pooled (not comparable with any other group, as in reward-table).")
     elif era is None:
         out.append("Era unknown (no code_sha recorded): these days may not be comparable with each other.")

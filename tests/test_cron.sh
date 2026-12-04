@@ -647,7 +647,7 @@ chk "F3: no policy-memory.txt reports Policy memory OFF" 'grep -qF "Policy memor
 lc_new 206; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; lc
 chk "F3: a fresh policy-memory.txt reports Policy memory ON, in the pushed message too" 'grep -qF "Policy memory: ON" <<<"$lcout" && grep -qF "Policy memory: ON" "$TE_CURL_LOG.body"'
 lc_new 207; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; touch -d '5 days ago' "$IMP/policy-memory.txt"; lc
-chk "F3: a policy-memory.txt older than the trader's 48h limit reports OFF" 'grep -qF "Policy memory: OFF" <<<"$lcout"'
+chk "F3: a policy-memory.txt older than the trader's 72h limit reports OFF" 'grep -qF "Policy memory: OFF" <<<"$lcout"'
 lc_new 208; lc_good; printf '# as_of x\nline\n' > "$IMP/policy-memory.txt"; echo "ACTIVE as_of 2026-12-02: 25 live fills >= 20" > "$IMP/policy-memory.state"; lc
 chk "F3b: improver state ACTIVE with a fresh file is reported alongside ON, no warning" 'grep -qF "Policy memory: ON" <<<"$lcout" && grep -qF "improver state: ACTIVE" <<<"$lcout" && ! grep -q WARNING <<<"$lcout"'
 lc_new 209; lc_good; rm -f "$IMP/policy-memory.txt"; echo "WITHHELD as_of 2026-12-02: 2 live fills < 20" > "$IMP/policy-memory.state"; lc

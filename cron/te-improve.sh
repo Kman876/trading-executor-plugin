@@ -252,15 +252,8 @@ CH="$(git diff --name-only "$BASE"..HEAD)"
 # --no-renames makes a rename a D+A, so moving a test away is a rejected deletion. Added tests only run if gate-check.sh lists them, and that file is protected: a human wires them in.
 BADT="$(git diff --name-status --no-renames "$BASE"..HEAD -- tests | grep -v '^A' || true)"
 [ -z "$BADT" ] || back "existing test modified/deleted (tests may only be added); discarded $BR"
-[ -z "$CH" ] && { git checkout -q main; log "no change tonight"; relc; exit 0; }
-printf '%s\n' "$CH" | grep -qxE 'scripts/set-login.sh|cron/te-improve.sh|cron/te-weekly.sh|cron/improve-prompt.md|cron/te-learncheck.sh|executor/reward.py|scripts/verify-rewards.py|tools/gate-check.sh|scripts/te.py|executor/opus_trader.py|executor/shadow.py|executor/baseline.py|executor/__init__.py|executor/config.py|scripts/label-history.py|tests/test_reward\.py|tests/test_baseline[a-z_]*\.py|tests/test_label_history\.py' && back "protected file edited; discarded $BR"   # reward.py grades the agent, te-learncheck.sh reports on it: a graded agent may not edit its own grader or invigilator
-grep -q 'TRADE_MODE_DEMO = 0' executor/risk.py && grep -q 'is not DEMO (0); live trading is not supported' executor/risk.py || back "DEMO lock altered; discarded $BR"
-# Run MAIN's gate-check, as main's reward.py grades: the branch's copy is the agent's. It must live in tools/ because it cd's to its own parent dir; removed straight after.
-GC="tools/.gate-main.sh"; git show main:tools/gate-check.sh > "$GC" 2>/dev/null; bash "$GC" > "$IMP/$DAY.gates" 2>&1; rm -f "$GC"; tail -1 "$IMP/$DAY.gates" | grep -q 'ALL OFFLINE GATES PASS' || back "gates failed; discarded $BR (see $DAY.gates)"
-grep -q '^REPLAY: worse' "$IMP/$DAY.verdict" 2>/dev/null && back "replay worse; discarded $BR"
-# the night passed every check: only now may its policy memory reach the next 02:00 live prompt. Temp file in the same dir + mv: the live trader never reads a half-written file. Never on a failure path or a dry run.
-# F3: the live trader reads this file, so it is the thing that must wait for evidence, not just the code. Same discipline as the deploy gate, own documented threshold:
-# TE_PM_MIN_FILLS (default = TE_MIN_FILLS, 20 live fills). Below it NO file is written; improve/policy-memory.state says which state it is in (WITHHELD/ACTIVE, fills, threshold, day) for any reader (17:30 report) and an incident is logged.
+# policy memory write, as a function: a "no change tonight" night passed the agent and the validator too, and its lessons must reach the trader (it used to exit before this)
+pm_write() {
 NF=$(tail -n +2 "$SNAP/f" 2>/dev/null | grep -vic ',True,'); NF=${NF:-0}   # grep -c prints 0 and exits 1 on no match: `|| echo 0` made NF "0\n0", which errored the -lt test and skipped the cap
 PMN="${TE_PM_MIN_FILLS:-${TE_MIN_FILLS:-20}}"
 if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
@@ -281,6 +274,17 @@ if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
     PRC=0; { echo "# as_of $DAY"; timeout "${TE_PM_TIMEOUT:-600}" "$PY" "$TE_PY" policy-memory 2>/dev/null; PRC=$?; } > "$PMT"   # it took >2 min once: a hang must not hold the night
     if [ "$PRC" = 124 ]; then rm -f "$PMT"; inc "policy-memory regeneration timed out after ${TE_PM_TIMEOUT:-600}s; previous file kept"
     elif [ "$PRC" = 0 ] && [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; echo "ACTIVE as_of $DAY: $NF live fills >= $PMN" > "$IMP/policy-memory.state"; else rm -f "$PMT"; inc "policy-memory regeneration failed; previous file kept"; fi; fi; fi
+}
+[ -z "$CH" ] && { pm_write; git checkout -q main; log "no change tonight"; relc; exit 0; }
+printf '%s\n' "$CH" | grep -qxE 'scripts/set-login.sh|cron/te-improve.sh|cron/te-weekly.sh|cron/improve-prompt.md|cron/te-learncheck.sh|executor/reward.py|scripts/verify-rewards.py|tools/gate-check.sh|scripts/te.py|executor/opus_trader.py|executor/shadow.py|executor/baseline.py|executor/__init__.py|executor/config.py|scripts/label-history.py|tests/test_reward\.py|tests/test_baseline[a-z_]*\.py|tests/test_label_history\.py' && back "protected file edited; discarded $BR"   # reward.py grades the agent, te-learncheck.sh reports on it: a graded agent may not edit its own grader or invigilator
+grep -q 'TRADE_MODE_DEMO = 0' executor/risk.py && grep -q 'is not DEMO (0); live trading is not supported' executor/risk.py || back "DEMO lock altered; discarded $BR"
+# Run MAIN's gate-check, as main's reward.py grades: the branch's copy is the agent's. It must live in tools/ because it cd's to its own parent dir; removed straight after.
+GC="tools/.gate-main.sh"; git show main:tools/gate-check.sh > "$GC" 2>/dev/null; bash "$GC" > "$IMP/$DAY.gates" 2>&1; rm -f "$GC"; tail -1 "$IMP/$DAY.gates" | grep -q 'ALL OFFLINE GATES PASS' || back "gates failed; discarded $BR (see $DAY.gates)"
+grep -q '^REPLAY: worse' "$IMP/$DAY.verdict" 2>/dev/null && back "replay worse; discarded $BR"
+# the night passed every check: only now may its policy memory reach the next 02:00 live prompt. Temp file in the same dir + mv: the live trader never reads a half-written file. Never on a failure path or a dry run.
+# F3: the live trader reads this file, so it is the thing that must wait for evidence, not just the code. Same discipline as the deploy gate, own documented threshold:
+# TE_PM_MIN_FILLS (default = TE_MIN_FILLS, 20 live fills). Below it NO file is written; improve/policy-memory.state says which state it is in (WITHHELD/ACTIVE, fills, threshold, day) for any reader (17:30 report) and an incident is logged.
+pm_write
 # "not worse" cannot tell an improvement from noise on a few trades: nothing auto-deploys until the live-fill history is big enough. The branch is kept to merge by hand.
 if [ "$NF" -lt "${TE_MIN_FILLS:-20}" ]; then git checkout -q main
   inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; relc; exit 0; fi

@@ -4,6 +4,8 @@
 export PATH="$PATH:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 PLUG="${TE_PLUGIN:-$HOME/trading-executor-plugin}"
 TE_HOME="${TE_HOME:-$HOME/.trading-executor}"; export TE_HOME
+# policy memory max age for the trader (opus_trader.py default 48h, kept so the frozen prompt fingerprint holds): 72h so the Friday write still reaches the Monday 02:00 trade (~57-65h later)
+export TE_POLICY_MAX_AGE_H="${TE_POLICY_MAX_AGE_H:-72}"
 PY="${PY:-$HOME/trading-researcher/.venv/bin/python}"
 TE_PY="${TE_PY:-$PLUG/scripts/te.py}"
 WOLF="${WOLF_PLUGIN:-$HOME/wolf-plugin/scripts}"

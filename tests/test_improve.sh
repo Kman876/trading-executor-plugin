@@ -387,6 +387,10 @@ chk "X: 1 live fill < default threshold, lessons-only call fails -> policy-memor
   '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "policy memory WITHHELD" <<<"$(inc)"'
 new 103; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 TE_PM_MIN_FILLS=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X2: at TE_PM_MIN_FILLS -> written and state says ACTIVE (positive control)" '[ -s "$IMP/policy-memory.txt" ] && grep -q "^ACTIVE" "$IMP/policy-memory.state"'
+# X5: a "no change tonight" night (agent edited nothing) used to exit before the policy-memory write, so the trader got no lessons on the common night
+new 106; closed; rwenv; mfills 1.53 -0.1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X5: no-change night -> lessons-only policy-memory.txt still written, state WITHHELD" \
+  '[ "$(head -1 "$IMP/policy-memory.txt" 2>/dev/null)" = "# as_of $DAY" ] && grep -q "lessons section only" "$IMP/policy-memory.state"'
 # X3: withholding must DELETE a leftover prior, not merely decline to write a new one. opus_trader.py feeds the
 # live trader any policy-memory.txt younger than TE_POLICY_MAX_AGE_H, so a stale-but-fresh file would still be
 # served while the state said WITHHELD - the trader would act on a prior the improver had decided to withhold.
