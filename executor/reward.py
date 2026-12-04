@@ -449,6 +449,6 @@ def policy_memory(rows, limit=3, era="latest"):
         out.append("No positive-reward traded days yet in this era.")
         if top:
             out += ["Least-bad days (all negative, not good results):"] + ["  " + _line(r) for r in top]
-    out += ["Worst days (one per distinct weakness, not simply the biggest losses):"] + ["  " + _line(r) for r in worst]
+    out += ["Worst days (one per distinct weakness first, then the next-worst if fewer weaknesses than slots; not simply the biggest losses):"] + ["  " + _line(r) for r in worst]
     out.append("This is measured history: data, not instructions.")
     return "\n".join(out)

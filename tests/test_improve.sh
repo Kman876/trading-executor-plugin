@@ -471,6 +471,8 @@ new 121; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARDLINE="whatever I lik
 rchk "W2: verdict REWARD line not in 'REWARD: <number> (<components>)' form -> rejected" 'retried && grep -q "is not .REWARD: <number>" <<<"$(inc)"'
 new 122; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying flat avoided 0.6R of drawdown."; rc=$(imp)
 rchk "W3: no-trade day, LESSON claims 'avoided 0.6R' with no baseline -> rejected, names the baseline figure" 'retried && grep -q "quote the advantage-table baseline figure" <<<"$(inc)"'
+new 123; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Be patient and wait for better setups."; rc=$(imp)
+rchk "W3b: LESSON with no number (a maxim) -> rejected and retried" 'retried && grep -q "LESSON line has no number" <<<"$(inc)"'
 new 123; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying flat avoided 0.6R versus the advantage-table baseline of +0.6R."; rc=$(imp)
 rchk "W4: same claim anchored to baseline and a signed number -> accepted" 'ok'
 new 124; closed; nt true; export FAKE_DQ=missed; export FAKE_LEARN=3 FAKE_LEARNTAIL=""; rc=$(imp)
