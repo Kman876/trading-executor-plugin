@@ -473,13 +473,17 @@ new 122; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying fla
 rchk "W3: no-trade day, LESSON claims 'avoided 0.6R' with no baseline -> rejected, names the baseline figure" 'retried && grep -q "quote the advantage-table baseline figure" <<<"$(inc)"'
 new 123; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Be patient and wait for better setups."; rc=$(imp)
 rchk "W3b: LESSON with no number (a maxim) -> rejected and retried" 'retried && grep -q "LESSON line has no number" <<<"$(inc)"'
+new 123; closed; rwenv; mfills 1.53 -0.1; export FAKE_LESSON="Trade 7 fewer setups next week."; rc=$(imp)
+rchk "W3c: LESSON with a stray number not in the day's row or fill -> rejected" 'retried && grep -q "cites no figure from today" <<<"$(inc)"'
+new 123; closed; rwenv; mfills 1.53 -0.1; export FAKE_LESSON="MFE reached 1.53R before the exit."; rc=$(imp)
+rchk "W3d: LESSON quoting the fill's MFE 1.53 -> accepted" 'ok'
 new 123; closed; nt true; export FAKE_DQ=missed; export FAKE_LESSON="Staying flat avoided 0.6R versus the advantage-table baseline of +0.6R."; rc=$(imp)
 rchk "W4: same claim anchored to baseline and a signed number -> accepted" 'ok'
 new 124; closed; nt true; export FAKE_DQ=missed; export FAKE_LEARN=3 FAKE_LEARNTAIL=""; rc=$(imp)
 rchk "W5: no-trade day, learnings entry claims 'saved 0.6R' with no baseline -> rejected" 'retried && grep -q "learnings.md entry makes a counterfactual" <<<"$(inc)"'
 new 125; closed; nt true; export FAKE_DQ=missed; export FAKE_LEARN=3 FAKE_LEARNTAIL="Advantage-table baseline: -0.6R."; rc=$(imp)
 rchk "W6: learnings claim with baseline and a signed number -> accepted" 'ok'
-new 126; closed; rwenv; mfills 1.53 -0.1; export FAKE_LESSON="Stop saved 0.6R of heat versus holding."; rc=$(imp)
+new 126; closed; rwenv; mfills 1.53 -0.1; export FAKE_LESSON="Stop saved 0.6R of heat versus holding after MFE 1.53R."; rc=$(imp)
 rchk "W7: the evidence rule is no-trade only: same claim on a traded day -> accepted" 'ok'
 # policy memory: a hung regeneration is killed, logged, and does not fail the night
 export PY="$T/bin/fakepy"; new 127; closed; rwenv; mfills 1.53 -0.1; pmseed; export FAKE_EDIT=1 TE_PM_MIN_FILLS=0 FAKE_PMSLEEP=30 TE_PM_TIMEOUT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main

@@ -214,6 +214,9 @@ def check(o):
                 return "%s makes a counterfactual R claim (saved/avoided/cost/would have ... R) on a no-trade day without the word 'baseline' and a signed number: quote the advantage-table baseline figure (e.g. 'baseline +0.4R') or drop the claim" % name
     les = os.environ.get("LESSON", "")         # the trader is shown this line: it must cite today's data (a number), not a maxim (improve-prompt.md LESSON)
     if les.strip() and not re.search(r"\d", les.split(":", 1)[-1]): return "verdict LESSON line has no number: cite a figure from today's data (exit reason with MFE_R/MAE_R, slippage, spread, a time)"
+    if les.strip() and not re.search(r"\b\d{1,2}:\d{2}\b|baseline", les, re.I):   # a stray digit is not data: one figure must match today's row or fill (a time, or the baseline rule above, also count)
+        known = {round(abs(float(x)), 2) for x in [v for v in o.values() if num(v)] + [c for c in (f[0] if f else []) if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", str(c).strip())]}   # numeric fields only: dates and ids are not figures
+        if not any(round(abs(float(x)), 2) in known for x in re.findall(r"\d+(?:\.\d+)?", les.split(":", 1)[-1])): return "verdict LESSON line cites no figure from today's row or fills-opus.csv: quote one (e.g. mfe_r, mae_r, result_r, slippage, spread) or a time"
     m = re.fullmatch(r"REWARD:\s*([+-]?\d+(?:\.\d+)?)\s*\(.+\)\s*", sys.argv[9])   # the verdict line is read by humans: it must carry the recomputed number, not any text
     if not m: return "verdict REWARD line %r is not 'REWARD: <number> (<components>)'" % sys.argv[9]
     if abs(float(m.group(1)) - got["total"]) > 0.01: return "verdict REWARD line says %s but the wrapper recomputed %r" % (m.group(1), got["total"])
