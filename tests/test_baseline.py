@@ -19,16 +19,16 @@ def mk(spike, until="13:30"):
 
 def run(bars): return baseline.baseline_day(DAY.date(), bars=bars, intraday=intraday)
 
-b = run(mk(0.30))
+b = run(mk(-0.30))
 check("spike day computable, traded, setup existed", b["computable"] and b["traded"] and b["setup_existed"], str(b["reason"]))
-check("fade of a +0.30 spike wins (result_r > 0)", b["row"]["result_r"] > 0, str(b["row"]))
+check("fade of a -0.30 dip (long) wins (result_r > 0)", b["row"]["result_r"] > 0, str(b["row"]))
 check("scored with reward.score, version read from reward", b["version"] == reward.VERSION and b["score"]["version"] == reward.VERSION)
 check("score equals reward.score of its own row", b["score"]["total"] == reward.score(b["row"])["total"])
 
 f = run(mk(0.0))
 check("flat day: computable, no trade, no_setup, total 0.0 by measurement", f["computable"] and not f["traded"] and not f["setup_existed"] and f["score"]["total"] == 0.0)
 
-short = mk(0.30).loc[:DAY + pd.Timedelta(hours=10)]       # session still in progress / cache stops early
+short = mk(-0.30).loc[:DAY + pd.Timedelta(hours=10)]       # session still in progress / cache stops early
 u = run(short)
 check("uncomputable day says so", u["computable"] is False and u["score"] is None and "bars end" in u["reason"], u["reason"])
 check("uncomputable baseline is not 0.0", u["traded"] is None and u["setup_existed"] is None)
@@ -36,12 +36,12 @@ check("uncomputable baseline is not 0.0", u["traded"] is None and u["setup_exist
 opus = dict(day=str(DAY.date()), traded=False, decision_quality="no_setup", hypothesis_status="untested")
 a = baseline.advantage(DAY.date(), opus, bars=short, intraday=intraday)
 check("advantage with uncomputable baseline is None, never 0.0", a["advantage"] is None and "uncomputable" in a["reason"], str(a["advantage"]))
-a = baseline.advantage(DAY.date(), None, bars=mk(0.30), intraday=intraday)
+a = baseline.advantage(DAY.date(), None, bars=mk(-0.30), intraday=intraday)
 check("advantage with no learning row is None", a["advantage"] is None)
-a = baseline.advantage(DAY.date(), opus, bars=mk(0.30), intraday=intraday)
+a = baseline.advantage(DAY.date(), opus, bars=mk(-0.30), intraday=intraday)
 check("declined a winning fade: advantage = 0 - baseline total", a["advantage"] == round(0.0 - b["score"]["total"], 4) and a["advantage"] < 0, str(a["advantage"]))
 
-sf = baseline.setup_fact(DAY.date(), bars=mk(0.30), intraday=intraday)
+sf = baseline.setup_fact(DAY.date(), bars=mk(-0.30), intraday=intraday)
 check("setup_fact True when the rule would enter", sf["setup_existed"] is True and sf["baseline_total"] == b["score"]["total"])
 check("setup_fact False on a covered flat day", baseline.setup_fact(DAY.date(), bars=mk(0.0), intraday=intraday)["setup_existed"] is False)
 sn = baseline.setup_fact(DAY.date(), bars=short, intraday=intraday)

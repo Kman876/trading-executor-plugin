@@ -323,7 +323,8 @@ def revert_candidates(rows, min_days=5):
     shortcut: windows overlap, so several shas can fire together; the oldest has the most data, revert newest-first.
     """
     sc = sorted((r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("code_sha"), str)
-                 and r["code_sha"] and _num(r.get("reward")) is not None and _traded(r)), key=_day)  # traded only: 0.0 no-trade days would dilute losses
+                 and r["code_sha"] and _num(r.get("reward")) is not None and _traded(r)
+                 and r.get("mae_r_definition") != HEAT_LEGACY and r.get("reward_version") == VERSION), key=_day)  # same era filter as policy_memory; traded only: 0.0 no-trade days would dilute losses
     out, seen = [], set()
     for i, r in enumerate(sc):
         sha = r["code_sha"]

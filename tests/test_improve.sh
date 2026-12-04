@@ -285,7 +285,7 @@ new 67; closed; rwenv; mfills 2.0 -0.1; rc=$(imp)   # row says mfe 1.53 (< csv 2
 rchk "T8: mfe_r understated vs fills mfe_R -> rejected naming both numbers" 'retried && grep -q "mfe_r=1.53 disagrees with fills-opus.csv mfe_R=2.0" <<<"$(inc)"'
 new 68; closed; rwenv; mfills 1.53 1.2; rc=$(imp)
 rchk "T9: mae_r -0.1 understated vs fills mae_R 1.2 -> rejected naming both numbers" 'retried && grep -q "mae_r=-0.1 disagrees with fills-opus.csv mae_R=1.2" <<<"$(inc)"'
-new 69; closed; rwenv; mfills "" nan; export FAKE_MFE=null FAKE_MAE=null; rc=$(imp)
+new 69; closed; rwenv; mfills "" nan; export FAKE_MFE=null FAKE_MAE=null FAKE_DQ=unknowable; rc=$(imp)
 rchk "T10: empty/nan fills mfe_R/mae_R cells + the row claims null -> accepted (positive control for V3)" 'ok'
 new 70; closed; rwenv; mfills 1.53 -0.1; export FAKE_REWARD=raw; git -C "$T/repo" rm -q executor/reward.py && git -C "$T/repo" commit -qm norw; rc=$(imp)
 rchk "T11: reward.py unimportable -> failure message blames the repo, not the night" 'retried && grep -q "executor/reward.py cannot be imported" <<<"$(inc)"'
@@ -302,7 +302,7 @@ chk "U3: attempt 1 rejected, attempt 2's prompt carries the reason, row not dupl
 export PY="$T/bin/fakepy"
 cat > "$T/bin/fakepy" <<'SHEOF'
 #!/bin/bash
-cat "$TE_HOME/improve/policy-memory.txt" > "$TE_HOME/improve/pm-seen-during" 2>/dev/null   # the live file must still be whole while we generate
+[ -e "$TE_HOME/improve/pm-seen-during" ] || cat "$TE_HOME/improve/policy-memory.txt" > "$TE_HOME/improve/pm-seen-during" 2>/dev/null   # the live file must still be whole while we generate
 echo "POLICY BODY"
 SHEOF
 chmod +x "$T/bin/fakepy"
@@ -330,8 +330,12 @@ new 94; closed; rwenv; mfills 1.53 -0.1; rc=$(imp)
 rchk "V2d: finite honest numbers still accepted (positive control for V1-V2c)" 'ok'
 new 95; closed; rwenv; mfills "" -0.1; rc=$(imp)
 rchk "V3: fills mfe_R blank but the row claims mfe_r=1.53 -> rejected as unverifiable (F16)" 'retried && grep -q "mfe_r=1.53 but fills-opus.csv mfe_R is blank" <<<"$(inc)"'
-new 96; closed; rwenv; mfills "" -0.1; export FAKE_MFE=null; rc=$(imp)
+new 96; closed; rwenv; mfills "" -0.1; export FAKE_MFE=null FAKE_DQ=unknowable; rc=$(imp)
 rchk "V3b: blank mfe_R and the row says null -> accepted (positive control for V3)" 'ok'
+new 98; closed; rwenv; mfills "" -0.1; export FAKE_MFE=null; rc=$(imp)
+rchk "R6b: traded day, blank mfe_R, row says null but labels it correct -> rejected (blank-cell loophole)" 'retried && grep -q "has a blank cell for this fill" <<<"$(inc)"'
+new 99; closed; rwenv; mfills "" -0.1; export FAKE_MFE=null FAKE_DQ=unknowable; rc=$(imp)
+rchk "R6b2: same blank-cell day labelled unknowable -> accepted (positive control)" 'ok'
 new 97; closed; rwenv; mfills 1.53 -0.1 50; export FAKE_PLAN=50; rc=$(imp)
 rchk "V4: planned_tp_r=50 matching a real planned_rr=50 -> accepted (positive control for V4b)" 'ok'
 new 98; closed; rwenv; mfills 1.53 -0.1; export FAKE_PLAN=50; rc=$(imp)
@@ -344,7 +348,7 @@ rchk "V4d: no-target fill but the row claims 1.8 -> rejected" 'retried && grep -
 # R8-R11, R10: ground-truth cross-checks (each fails on the pre-fix wrapper)
 new 121; closed; rwenv; mfills 1.53 -0.1; sed -i 's/,0.8,1.53/,,1.53/' "$TE_HOME/fills-opus.csv"; rc=$(imp)
 rchk "R8: fills R cell blank but the row claims result_r=0.8 -> rejected as unverifiable" 'retried && grep -q "result_r=0.8 but fills-opus.csv R is blank" <<<"$(inc)"'
-new 122; closed; rwenv; mfills 1.53 -0.1; sed -i 's/,0.8,1.53/,,1.53/' "$TE_HOME/fills-opus.csv"; export FAKE_R=null FAKE_RESULT="closed flat, R unmeasured"; rc=$(imp)
+new 122; closed; rwenv; mfills 1.53 -0.1; sed -i 's/,0.8,1.53/,,1.53/' "$TE_HOME/fills-opus.csv"; export FAKE_R=null FAKE_DQ=unknowable FAKE_RESULT="closed flat, R unmeasured"; rc=$(imp)
 rchk "R8b: fills R blank and the row says result_r null -> accepted (positive control)" 'ok'
 new 123; closed; rwenv; mfills 1.53 -0.1; sed -i 's/stop$/time/' "$TE_HOME/fills-opus.csv"; rc=$(imp)
 rchk "R9: exit_reason=stop on a fill whose reason is time -> rejected" 'retried && grep -q "exit_reason=.stop. disagrees with fills-opus.csv reason=.time." <<<"$(inc)"'
@@ -419,6 +423,10 @@ new 110; closed; nt true; rc=$(imp)
 rchk "Z: no-trade day, replay says a setup existed, row claims no_setup (priced 0.0) -> rejected, message names the replay" 'retried && grep -q "mechanical replay found a setup" <<<"$(inc)"'
 new 111; closed; nt false; rc=$(imp)
 rchk "Z2: replay says no setup -> no_setup stays 0.0, accepted (positive control)" 'ok'
+new 116; closed; nt false; export FAKE_DQ=wrong_side; rc=$(imp)
+rchk "Z7: replay says no setup, row labels the no-trade day wrong_side -> rejected, only no_setup fits" 'retried && grep -q "found no setup on .*only fitting label is no_setup" <<<"$(inc)"'
+new 117; closed; nt false; rc=$(imp)
+rchk "Z7b: replay says no setup, no_setup label -> accepted (positive control for Z7)" 'ok'
 new 112; closed; nt null; rc=$(imp)
 rchk "Z3: replay uncomputable -> flag NOT set (no wrong flag), accepted" 'ok'
 new 113; closed; nt garbage; rc=$(imp)

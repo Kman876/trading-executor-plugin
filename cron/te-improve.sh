@@ -14,6 +14,8 @@ NOCLOSE=0; if [ ! -f "$CRON_DIR/close-$DAY.log" ]; then [ "$(date +%H)" -ge 16 ]
 DEPLOY="${TE_DEPLOY:-$([ "$(date +%u)" = 5 ] && echo 0 || echo 1)}"
 cd "$PLUG" || exit 1
 inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
+# the 17:30 te-learncheck only ran once: after a successful (possibly retried) night, re-render its report quietly (TE_DRY=1: no push, no write) over the stored file. Never fails the night.
+relc() { local t; t="$(mktemp "$IMP/.lc.XXXXXX")" && TE_DAY="$DAY" TE_DRY=1 bash "$(dirname "$0")/te-learncheck.sh" 2>/dev/null | sed 's/^\[dry\] //' > "$t"; if [ -s "$t" ]; then mv -f "$t" "$IMP/learncheck-$DAY.txt"; else rm -f "$t"; inc "learncheck refresh failed"; fi; true; }
 # .done is written only once the agent is about to run: a skip that did no work (dirty tree, failed checkout) must leave the day retryable at the next hourly slot.
 # Duplicate work is still impossible: flock above stops overlap, and .done exists from here on for every path that ran the agent.
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { inc "dirty worktree, skipped (retrying at the next hourly slot)"; exit 0; }
@@ -178,6 +180,8 @@ def check(o):
                 if c is None:
                     if o[k] is not None: return "%s=%s but fills-opus.csv %s is blank/unusable for this fill, so the claim cannot be verified: write null" % (k, o[k], col)
                 elif not num(o[k]) or abs(c - o[k]) > tol: return "%s=%s disagrees with fills-opus.csv %s=%s" % (k, o[k], col, c)
+    if f and any(c is None for c in (cell(f, "R"), cell(f, "mfe_R"), cell(f, "mae_R"))) and o["decision_quality"] != "unknowable":   # R6b: a blank measured cell must not be a loophole to a free "correct" label
+        return "decision_quality=%r but fills-opus.csv R/mfe_R/mae_R has a blank cell for this fill, so the label cannot be derived: use unknowable" % o["decision_quality"]
     if f and all(c is not None for c in (cell(f, "R"), cell(f, "mfe_R"), cell(f, "mae_R"))):   # R6: the label of a traded day is derived from the executor's measured R/MFE/MAE, never taken from the agent
         if isinstance(classify, Exception): return "scripts/label-history.py classify() cannot be loaded from main (%s): a repo problem, not the night's work" % classify
         mech = classify(cell(f, "R"), cell(f, "mfe_R"), cell(f, "mae_R"))
@@ -189,6 +193,7 @@ def check(o):
         if se is None: ctrl("setup_existed control INERT for %s: the mechanical replay is not computable (no price cache for the day), so a no-trade label is UNVERIFIED tonight" % day)
         else:
             o["setup_existed"] = se
+            if not se and o["decision_quality"] != "no_setup": return "decision_quality=%r on a no-trade day but the mechanical replay found no setup on %s: the only fitting label is no_setup" % (o["decision_quality"], day)
             if se and o["decision_quality"] not in ("missed", "unknowable"): return "decision_quality=%r on a no-trade day but the mechanical replay found a setup on %s: only missed/unknowable fit a day with a setup (the replay found a setup, so a no_setup claim is priced as missed)" % (o["decision_quality"], day)
     got = rw.score(o, dict(zip(rows[0], f[0])) if f else None)
     if o["reward_version"] != rw.VERSION: return "reward_version=%r but executor/reward.py is %r" % (o["reward_version"], rw.VERSION)
@@ -223,7 +228,7 @@ CH="$(git diff --name-only "$BASE"..HEAD)"
 # --no-renames makes a rename a D+A, so moving a test away is a rejected deletion. Added tests only run if gate-check.sh lists them, and that file is protected: a human wires them in.
 BADT="$(git diff --name-status --no-renames "$BASE"..HEAD -- tests | grep -v '^A' || true)"
 [ -z "$BADT" ] || back "existing test modified/deleted (tests may only be added); discarded $BR"
-[ -z "$CH" ] && { git checkout -q main; log "no change tonight"; exit 0; }
+[ -z "$CH" ] && { git checkout -q main; log "no change tonight"; relc; exit 0; }
 printf '%s\n' "$CH" | grep -qxE 'scripts/set-login.sh|cron/te-improve.sh|cron/te-weekly.sh|cron/improve-prompt.md|cron/te-learncheck.sh|executor/reward.py|scripts/verify-rewards.py|tools/gate-check.sh|scripts/te.py|executor/opus_trader.py|executor/shadow.py|executor/baseline.py|executor/__init__.py' && back "protected file edited; discarded $BR"   # reward.py grades the agent, te-learncheck.sh reports on it: a graded agent may not edit its own grader or invigilator
 grep -q 'TRADE_MODE_DEMO = 0' executor/risk.py && grep -q 'is not DEMO (0); live trading is not supported' executor/risk.py || back "DEMO lock altered; discarded $BR"
 # Run MAIN's gate-check, as main's reward.py grades: the branch's copy is the agent's. It must live in tools/ because it cd's to its own parent dir; removed straight after.
@@ -246,8 +251,8 @@ if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
     if { echo "# as_of $DAY"; "$PY" "$TE_PY" policy-memory 2>/dev/null; } > "$PMT" && [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; echo "ACTIVE as_of $DAY: $NF live fills >= $PMN" > "$IMP/policy-memory.state"; else rm -f "$PMT"; inc "policy-memory regeneration failed; previous file kept"; fi; fi; fi
 # "not worse" cannot tell an improvement from noise on a few trades: nothing auto-deploys until the live-fill history is big enough. The branch is kept to merge by hand.
 if [ "$NF" -lt "${TE_MIN_FILLS:-20}" ]; then git checkout -q main
-  inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; exit 0; fi
-if [ "$DEPLOY" != 1 ] || [ "${TE_DRY:-0}" = 1 ]; then git checkout -q main; log "passed, not deployed (deploy=$DEPLOY dry=${TE_DRY:-0}); branch kept"; exit 0; fi
+  inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; relc; exit 0; fi
+if [ "$DEPLOY" != 1 ] || [ "${TE_DRY:-0}" = 1 ]; then git checkout -q main; log "passed, not deployed (deploy=$DEPLOY dry=${TE_DRY:-0}); branch kept"; relc; exit 0; fi
 git checkout -q main && git merge -q --ff-only "$BR" || back "merge failed"
 git push -q origin main || inc "push failed (deployed locally anyway)"
-log "DEPLOYED $(git rev-parse --short HEAD): $(grep '^CHANGE:' "$IMP/$DAY.verdict" 2>/dev/null)"
+log "DEPLOYED $(git rev-parse --short HEAD): $(grep '^CHANGE:' "$IMP/$DAY.verdict" 2>/dev/null)"; relc

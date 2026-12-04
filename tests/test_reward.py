@@ -262,6 +262,13 @@ check("R5 an all-no-trade era has mean None, never a flattering 0.0", reward.tab
 check("R5 revert_candidates not diluted by zero no-trade days: 5 traded -1.0 days + 20 sat-out days still fire",
       len(reward.revert_candidates([dict(R("2026-11-%02d" % (i + 1), "s%d" % i, -1.0), traded=True) for i in range(5)]
                                    + [dict(N("2026-12-%02d" % (i + 1)), code_sha="x") for i in range(20)], 5)) > 0)
+# F1: revert_candidates uses policy_memory's era filter: legacy-mae or other-version rows are not pooled
+good5 = [dict(r, traded=True, reward_version=reward.VERSION) for r in bad(5, -1.0)]
+check("era revert fires on 5 current-era rows", len(reward.revert_candidates(good5, 5)) > 0)
+check("era revert: one legacy-mae row drops the window below min_days", reward.revert_candidates(
+    [dict(good5[0], mae_r_definition=reward.HEAT_LEGACY)] + good5[1:], 5) == [])
+check("era revert: one other-version row is excluded too", reward.revert_candidates(
+    [dict(good5[0], reward_version="r0")] + good5[1:], 5) == [])
 if _util.FAILS:
     print("%d REWARD TESTS FAILED" % _util.FAILS)
     sys.exit(1)

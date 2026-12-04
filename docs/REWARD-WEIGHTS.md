@@ -74,3 +74,10 @@ the live stop width distribution matches the historic one (live stop = 3 ATR of 
 | HEAT_PENALTY | -0.10 | double-counts stopped trades | keep value, apply gate |
 | giveback gate 0.4 / weight 0.5 / floor -0.5 | as is | 37-82% of reachers give back 40%+ depending on unknown T, no knee | keep; recalibrate on live planned_tp_r |
 | COST_SLIP / COST_SPREAD | 0.05 / 0.05 | 1 pip = 0.074R median stop; slippage absent | raise to 0.07, or divide by stop_pips |
+
+## Round 5 dispositions (intentional, not bugs)
+
+- LUCK_CAPPED: realized = min(r, -1.0) for wrong_side/unknowable creates a step at -0.5R versus scratch. Intended: a wrong-side trade escaping small is luck, not skill.
+- late (-0.15) plus giveback on the same breakeven exit is not double counting: late prices entry timing, giveback prices exit management.
+- Setup detection (as-of replay, no_setup label) is long-only: only directions the trader is allowed to take count as a setup.
+- Advantage signal: `te.py advantage-table` = Opus reward minus the mechanical-baseline reward per day. It grades WAIT days comparatively and is the basis for any counterfactual claim (quote the baseline number). The improver targets the largest non-realized penalty or most negative advantage, not realized R alone on <20 fills.

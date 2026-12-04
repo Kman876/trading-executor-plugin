@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from executor import config, reward, shadow
+from executor import config, opus_trader, reward, shadow
 
 _LH = None
 
@@ -50,7 +50,7 @@ def _no(day, reason):
 SETUP_WORTH_R = 0.25
 
 
-def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None) -> dict:
+def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None, long_only: bool | None = None) -> dict:
     """{day, computable, reason, traded, setup_existed, n_signals, row, score, version}. `bars` = bid M5 OHLC (default: the cached Dukascopy series)."""
     day = pd.Timestamp(day).date()
     try:
@@ -70,14 +70,18 @@ def baseline_day(day, bars: pd.DataFrame | None = None, intraday=None) -> dict:
         return _no(day, f"replay failed: {e!r}")
     if not rows:
         return _no(day, "replay produced no entry-window bars (not enough history?)")
-    sig = [r for r in rows if r["kind"] == "signal"]
-    first = next((r for r in sig if r["first_signal"]), None)
-    if sig and first is None:
+    # Only sides the trader may take (source of truth: opus_trader.LONG_ONLY, line 34); the baseline must be a policy the trader could run.
+    long_only = opus_trader.LONG_ONLY if long_only is None else long_only
+    allsig = [r for r in rows if r["kind"] == "signal"]
+    sig = [r for r in allsig if r["side"] > 0 or not long_only]
+    skipped = len(allsig) - len(sig)
+    first = sig[0] if sig else None              # first allowed-side signal (rows are chronological); label_day's first_signal flag ignores side
+    if first is not None and first.get("result_r") is None:
         return _no(day, "first signal's trade is not complete in the data")
     r = dict(day=str(day), traded=bool(first), result_r=first["result_r"] if first else 0.0, mfe_r=first["mfe_r"] if first else None,
              mae_r=first["mae_r"] if first else None, decision_quality=first["decision_quality"] if first else "no_setup",
              exit_reason=first["exit_reason"] if first else None, hypothesis_status="untested")
-    return dict(day=str(day), computable=True, reason="", traded=bool(first), setup_existed=bool(sig), n_signals=len(sig), row=r,
+    return dict(day=str(day), computable=True, reason="", traded=bool(first), setup_existed=bool(sig), n_signals=len(sig), n_disallowed_skipped=skipped, row=r,
                 score=reward.score(r), version=reward.VERSION)
 
 
@@ -113,4 +117,4 @@ def setup_fact(day, **kw) -> dict:
     paid = b["row"]["result_r"] if isinstance(b.get("row"), dict) else None
     worth = bool(b["setup_existed"]) and isinstance(paid, (int, float)) and paid >= SETUP_WORTH_R
     return dict(setup_existed=worth, baseline_total=b["score"]["total"], reason="",
-                signalled=bool(b["setup_existed"]), baseline_result_r=paid)
+                signalled=bool(b["setup_existed"]), baseline_result_r=paid, disallowed_signals_skipped=b["n_disallowed_skipped"])

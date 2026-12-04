@@ -66,6 +66,29 @@ def mechanical_label(result_r, mfe_r):
     return "scratch"                   # small result, never in profit: same as label-history classify()
 
 
+def load_classify():
+    """label-history.py's own thresholds + classify(), lifted by AST exactly like cron/te-improve.sh R6 (no pandas import, no drift)."""
+    import ast
+    src = (Path(__file__).resolve().parent / "label-history.py").read_text()
+    keep = [n for n in ast.parse(src).body if (isinstance(n, ast.Assign) and "WIN_R" in ast.unparse(n.targets[0]))
+            or (isinstance(n, ast.FunctionDef) and n.name == "classify")]
+    ns = {}
+    exec(compile(ast.Module(keep, []), "label-history.py", "exec"), ns)
+    return ns["classify"]
+
+
+def relabel(r, fl):
+    """Traded row with a fill: decision_quality from the fill's R/mfe_R/mae_R, same inputs as the wrapper's R6 check."""
+    if not r.get("traded") or not fl:
+        return
+    cells = [f(fl.get(k)) for k in ("R", "mfe_R", "mae_R")]
+    new = "unknowable" if None in cells else load_classify()(*cells)
+    if r.get("decision_quality") != new:
+        r["decision_quality_prev"] = r.get("decision_quality")
+        r["decision_quality"] = new
+        r["decision_quality_source"] = "fill_classify"
+
+
 def row_from_fill(day, fl):
     """A fill with no structured row: record what the csv actually proves and nothing more."""
     return {
@@ -117,6 +140,10 @@ def main():
             r["decision_quality"] = mechanical_label(r.get("result_r"), r.get("mfe_r"))
             r["decision_quality_source"] = "mechanical_backfill"
 
+    before = {r["day"]: (r.get("decision_quality"), r.get("reward")) for r in rows}
+    for r in rows:
+        relabel(r, fills.get(r["day"]))
+
     for r in rows:
         s = reward.score(r, fills.get(r["day"]))
         r["reward"], r["reward_components"], r["reward_version"] = s["total"], s["components"], s["version"]
@@ -131,7 +158,8 @@ def main():
     JL.write_text("\n".join(out) + "\n")
     print("rows: %d (%d added from fills-opus.csv), all scored with reward %s" % (len(rows), len(added), reward.VERSION))
     for r in rows:
-        print("  %s  reward %+7.4f  %s" % (r["day"], r["reward"], reward.largest_penalty(r["reward_components"]) or "no penalty"))
+        b = before.get(r["day"], (None, None))
+        print("  %s  %s -> %s  reward %s -> %+7.4f  %s" % (r["day"], b[0], r.get("decision_quality"), b[1], r["reward"], reward.largest_penalty(r["reward_components"]) or "no penalty"))
 
 
 if __name__ == "__main__":

@@ -333,14 +333,63 @@ def cmd_reward_table(a):
     for g in reward.table(_reward_data()[0]):
         m = "n/a" if g["mean"] is None else f"{g['mean']:+.4f}"
         print(f"{str(g['code_sha'] or 'unknown'):<10} days {g['days']:>3}  scored {g['scored_days']:>3}  mean {m:>8}  total {g['total']:+.4f}  last {g['last_day']}  {g['note']}".rstrip())
+    tot = {}
+    for r in _reward_data()[0]:
+        c = r.get("reward_components")
+        if isinstance(c, dict) and r.get("reward_version") == reward.VERSION:
+            for k, v in c.items():
+                if k != "realized" and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    t = tot.setdefault(k, [0.0, 0]); t[0] += v; t[1] += 1
+    print(f"\nComponent totals over the scored days (excluding realized), reward {reward.VERSION}, most negative first:")
+    for k, (sm, n) in sorted(tot.items(), key=lambda kv: kv[1][0]):
+        print(f"  {k:<10} sum {sm:+.4f}  count {n}")
+    neg = [(k, t[0]) for k, t in tot.items() if t[0] < 0]
+    k, sm = min(neg, key=lambda kv: kv[1]) if neg else (None, 0)
+    print(f"LARGEST NON-REALIZED PENALTY: {f'{k} {sm:+.4f}' if k else 'none'}")
     return config.EXIT_OK
 
 
 def cmd_policy_memory(a):
     from executor import reward
-    out = reward.policy_memory(_reward_data()[0])
+    import re
+    from executor import baseline
+    rows, fills = _reward_data()
+    out = reward.policy_memory(rows)
     if out:
-        print(out)
+        for line in out.splitlines():
+            m = re.match(r"\s+(\d{4}-\d\d-\d\d) \|", line)
+            if m:
+                try:
+                    d = m.group(1)
+                    adv = baseline.advantage(d, next((r for r in reversed(rows) if r.get("day") == d), None), fills.get(d))["advantage"]
+                except Exception:
+                    adv = None
+                if adv is not None:
+                    line += f" | adv {adv:+.2f} vs baseline"
+            print(line)
+    return config.EXIT_OK
+
+
+def cmd_advantage_table(a):
+    """READ-ONLY: per-day reward(Opus) - reward(baseline) for every learning-data day; unknown stays 'uncomputable', never 0.0."""
+    from executor import baseline
+    rows, fills = _reward_data()
+    days = sorted({r["day"] for r in rows if r.get("day")})
+    advs, bad = [], 0
+    for d in days:
+        row = next(r for r in reversed(rows) if r.get("day") == d)
+        try:
+            o = baseline.advantage(d, row, fills.get(d))
+        except Exception as e:
+            o = dict(advantage=None, reason=f"{type(e).__name__}: {e}")
+        if o["advantage"] is None:
+            bad += 1
+            print(f"{d}  traded {row.get('traded')}  uncomputable: {o.get('reason')}")
+            continue
+        advs.append(o["advantage"])
+        print(f"{d}  traded {row.get('traded')}  opus {o['opus']['total']:+.4f}  baseline {o['baseline']['score']['total']:+.4f}  advantage {o['advantage']:+.4f}")
+    mean = f"{sum(advs) / len(advs):+.4f}" if advs else "n/a"
+    print(f"MEAN ADVANTAGE: {mean} over {len(advs)} computable days ({bad} uncomputable)")
     return config.EXIT_OK
 
 
@@ -394,6 +443,7 @@ def main():
     r = sub.add_parser("reward"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true", help="only reward, reward_components, reward_version"); r.set_defaults(f=cmd_reward)
     for n, f in (("reward-table", cmd_reward_table), ("policy-memory", cmd_policy_memory), ("revert-candidates", cmd_revert_candidates)):
         sub.add_parser(n).set_defaults(f=f)
+    sub.add_parser("advantage-table").set_defaults(f=cmd_advantage_table)
     r = sub.add_parser("advantage"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true"); r.set_defaults(f=cmd_advantage)
     r = sub.add_parser("report"); r.add_argument("--show-pnl", action="store_true"); r.set_defaults(f=cmd_report)
     a = ap.parse_args()

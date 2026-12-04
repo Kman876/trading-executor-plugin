@@ -39,6 +39,14 @@ O="$($PY scripts/te.py policy-memory 2>&1)"
 has "$O" "2026-11-17\|2026-12-01" "policy-memory names a real day"
 has "$O" "not instructions\|data, not" "policy-memory frames itself as data"
 
+O="$($PY scripts/te.py reward-table 2>&1)"
+has "$O" "^LARGEST NON-REALIZED PENALTY: " "reward-table names the largest non-realized penalty line"
+grep -q "^LARGEST NON-REALIZED PENALTY: realized" <<<"$O" && no "reward-table ranked realized as non-realized" || ok "reward-table excludes realized from the component ranking"
+O="$($PY scripts/te.py advantage-table 2>&1)"
+has "$O" "^MEAN ADVANTAGE: .* over [0-9]* computable days ([0-9]* uncomputable)" "advantage-table prints the summary line"
+for d in 2026-11-17 2026-11-24 2026-12-01; do has "$O" "^$d" "advantage-table lists $d"; done
+grep "^2026" <<<"$O" | grep -v "advantage [+-]" | grep -qv "uncomputable:" && no "advantage-table printed an unknown day without 'uncomputable'" || ok "advantage-table never prints a bare number for an unknown baseline"
+
 # bbb2222 has two losing days: below the 5-day floor it must stay silent, at a floor of 2 it must name the sha
 O="$($PY scripts/te.py revert-candidates 2>&1)"
 [ -z "$(tr -d '[:space:]' <<<"$O")" ] && ok "revert-candidates is silent below the day floor" || { no "revert-candidates named a sha on 2 days"; printf '      got: %s\n' "$O"; }
