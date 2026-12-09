@@ -21,6 +21,8 @@ if c == "report":
     print("DECISION: " + os.environ.get("FAKE_DECISION", "plumbing OK, keep collecting."))
 if c == "advantage" and os.environ.get("FAKE_ADV"):
     print(os.environ["FAKE_ADV"])
+if c == "advantage-table" and os.environ.get("FAKE_ADVT"):
+    print(os.environ["FAKE_ADVT"])
 if c == "run":
     import time; time.sleep(12)
 if c == "quotes":
@@ -231,7 +233,7 @@ chk "review STOP is final: it clears the auto-resume marker" '[ ! -e "$TE_HOME/c
 
 new 14; printf 'MAILTO=x\n0 1 * * * echo keep\n' > "$T/fakecron"
 bash "$CRON/install_cron.sh" >/dev/null; bash "$CRON/install_cron.sh" >/dev/null
-chk "install: idempotent, 19 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure, improver, learncheck, weekly report), foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 19 ] && grep -q "echo keep" "$T/fakecron"'
+chk "install: idempotent, 20 tagged (incl. the 01:45 second prep) entries (incl. heartbeat, quote logger, shadow recorder, monitor, 3 assure, improver, learncheck, weekly report, bars) , foreign lines kept" '[ "$(grep -c te-cron "$T/fakecron")" = 20 ] && grep -q "echo keep" "$T/fakecron"'
 chk "install: no te.py or --orders in any crontab line" '! grep -E "te\.py|--orders" "$T/fakecron"'
 bash "$CRON/install_cron.sh" --remove >/dev/null
 chk "install --remove: only te-cron lines go" '! grep -q te-cron "$T/fakecron" && grep -q "echo keep" "$T/fakecron"'
@@ -564,7 +566,7 @@ lc_new 167; lc_good; { lc_row 2026-11-18 "h, over 5 fills" untested; lc_row 2026
 chk "learncheck stale: weekends are skipped (14 calendar days = 10 trading days, not over 10)" '[ "$lcrc" = 0 ] && ! grep -q "trading days old" <<<"$lcout"'
 
 # mode line: live-fill count must match te-improve.sh (dry-run rows ignored), informational only
-lc_new 170; lc_good; printf 'h\n2026-11-02,1,x,False,y\n2026-11-03,1,x,False,y\n2026-11-04,1,x,True,y\n' > "$TE_HOME/fills-opus.csv"; lc
+lc_new 170; lc_good; printf 'h\n2026-11-02,1,x,False,y\n2026-11-03,1,x,False,y\n2026-11-04,1,x,True,y\n' > "$TE_HOME/fills-opus.csv"; export TE_MIN_FILLS=20; lc; unset TE_MIN_FILLS
 chk "learncheck mode: below the threshold says RECORD + PROPOSE with the count (dry run ignored) in the report file, PASS unchanged (not asserted in the push body: push() truncates at 600 chars and the flags go first)" '[ "$lcrc" = 0 ] && grep -qF "Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill 20 (currently 2; 1 scored days)." "$IMP/learncheck-$TE_DAY.txt"'
 lc_new 171; lc_good; { echo h; for i in 1 2 3 4 5; do echo "2026-11-0$i,1,x,False,y"; done; echo "2026-11-09,1,x,True,y"; } > "$TE_HOME/fills-opus.csv"; TE_MIN_FILLS=5 lc
 chk "learncheck mode: at the threshold says LIVE with the count and threshold, PASS unchanged" '[ "$lcrc" = 0 ] && grep -qF "Mode: LIVE - auto-deploy enabled (5 fills, threshold 5; 1 scored days)." "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Mode: LIVE" "$TE_CURL_LOG.body"'
@@ -658,11 +660,26 @@ chk "F3b: WITHHELD but a leftover fresh file is called out (the trader still rea
 export FAKE_ADV='{"advantage": null, "reason": "baseline uncomputable: bars end 2026-10-21 23:55:00, session 2026-12-02 needs bars to 2026-12-02 12:55:00"}'
 lc_new 220; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"
 printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.70,False\n2026-12-01,0.5,0.70,False\n2026-11-30,9,9,True\n' > "$TE_HOME/fills-opus.csv"; lc
-chk "R1: the yardstick line says NOT computable with the real reason and cache date taken from te.py advantage, in report and push" 'grep -qF "Vs mechanical baseline: NOT computable (bars end 2026-10-21" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Vs mechanical baseline: NOT computable" "$TE_CURL_LOG.body" && grep -qF "NOT computable" <<<"$lcout"'
+chk "R1: today uncomputable AND no earlier day comparable -> says unanchored with the real reason and points at te-bars.sh" 'grep -qF "Vs mechanical baseline: NOT computable for this day (bars end 2026-10-21" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "no earlier day could be compared either" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "cron/te-bars.sh" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "NOT computable" "$TE_CURL_LOG.body" && grep -qF "NOT computable" <<<"$lcout"'
 export FAKE_ADV='{"advantage": 0.4321, "reason": null}'; lc_new 221; lc_good; lc
-chk "R1: once te.py advantage computes, the line carries the number with no further edit" 'grep -qF "Vs mechanical baseline: +0.43" "$IMP/learncheck-$TE_DAY.txt" && ! grep -q "NOT computable" "$IMP/learncheck-$TE_DAY.txt"'
+chk "R1: once te.py advantage computes, the line carries this day's number and says which direction is good" 'grep -qF "Vs mechanical baseline (same session, same scorer): +0.43" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Positive means the trader beat the simple rule" "$IMP/learncheck-$TE_DAY.txt" && ! grep -q "NOT computable" "$IMP/learncheck-$TE_DAY.txt"'
 unset FAKE_ADV; lc_new 222; lc_good; lc
-chk "R1: if te.py advantage gives no answer the line says so, never silent" 'grep -qF "Vs mechanical baseline: could not be checked" "$IMP/learncheck-$TE_DAY.txt"'
+chk "R1: if te.py advantage gives no answer at all the line still says so, never silent" 'grep -qF "Vs mechanical baseline: NOT computable for this day (no reason given" "$IMP/learncheck-$TE_DAY.txt"'
+# R1b: the whole point of the advantage TABLE. Dukascopy publishes a day late, so `advantage --day $DAY` can never
+# succeed on the day the report runs. Before the table was wired in, every report said "NOT computable" while the
+# same comparison had already been computed for 9 earlier days. A single bad day IS judgeable against that history.
+export FAKE_ADV='{"advantage": null, "reason": "baseline uncomputable: bars end 2026-12-03 23:55:00, session 2026-12-04 needs bars to 2026-12-04 12:55:00"}'
+export FAKE_ADVT='{"n": 9, "mean": -0.1179, "se": 0.6289, "uncomputable": 1, "latest": {"day": "2026-12-03", "advantage": 1.75, "opus": 0.0, "baseline": -1.75}}'
+lc_new 225; lc_good; lc
+chk "R1b: today not comparable yet but earlier days are -> the lag is named as expected, the latest comparable day anchors the score" 'grep -qF "this day is not comparable yet" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "expected and NOT a failure" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Most recent day that IS comparable, 2026-12-03: +1.75 (trader +0.00 vs rule -1.75)." "$IMP/learncheck-$TE_DAY.txt" && ! grep -q "unanchored" "$IMP/learncheck-$TE_DAY.txt"'
+chk "R1b: the running mean carries its noise band and a verdict, so -0.12 is not misread as losing" 'grep -qF "Running mean advantage over 9 comparable day(s): -0.12 (noise band +/-1.26) - too close to call" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Running mean advantage" "$TE_CURL_LOG.body"'
+export FAKE_ADVT='{"n": 9, "mean": -1.9, "se": 0.3, "uncomputable": 0, "latest": {"day": "2026-12-03", "advantage": -1.75, "opus": -1.75, "baseline": 0.0}}'
+lc_new 226; lc_good; lc
+chk "R1b: a mean well outside the noise band is called BEHIND, not 'too close to call'" 'grep -qF "the trader is BEHIND the simple rule" "$IMP/learncheck-$TE_DAY.txt"'
+export FAKE_ADVT='{"n": 1, "mean": 1.75, "se": null, "uncomputable": 0, "latest": {"day": "2026-12-03", "advantage": 1.75, "opus": 0.0, "baseline": -1.75}}'
+lc_new 227; lc_good; lc
+chk "R1b: a single comparable day is labelled a single draw, not a measurement" 'grep -qF "only one day, so this is a single draw, not a measurement" "$IMP/learncheck-$TE_DAY.txt" && ! grep -q "noise band" "$IMP/learncheck-$TE_DAY.txt"'
+unset FAKE_ADVT FAKE_ADV
 lc_new 223; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"; lc
 chk "R2: a one-day mean in the per-version table says it is not a measurement" 'grep -qF "aaa1111 mean -1.00 over 1 traded day; 0 no-trade days (only 1 traded day: not a measurement)" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "rough hint, not a measurement" "$IMP/learncheck-$TE_DAY.txt"'
 lc_new 224; lc_good; lc_tr 2026-12-02 aaa1111 -1.0 0.2 correct > "$IMP/learning-data.jsonl"
@@ -674,7 +691,7 @@ lc_new 226; lc_good; rm -f "$IMP/$TE_DAY.log" "$IMP/learning-data.jsonl"; lc
 chk "R4: the improver has not run yet: first line says so and that the scorer is not broken" '[[ "$(head -1 "$IMP/learncheck-$TE_DAY.txt")" == "No score for 2026-12-02: the improver has not run yet "* ]] && grep -qF "not a broken scorer" "$IMP/learncheck-$TE_DAY.txt"'
 lc_new 227; lc_good; : > "$IMP/learning-data.jsonl"; lc
 chk "R4: the improver ran (log present) but nothing scorable: the opener says ran-but-nothing, not not-run-yet" '[[ "$(head -1 "$IMP/learncheck-$TE_DAY.txt")" == "No score for 2026-12-02: the improver ran but produced nothing scorable"* ]] && ! head -1 "$IMP/learncheck-$TE_DAY.txt" | grep -q "not run yet"'
-lc_new 228; lc_good; printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.7,False\n' > "$TE_HOME/fills-opus.csv"; rm -f "$IMP/policy-memory.txt"; lc
+lc_new 228; lc_good; printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.7,False\n' > "$TE_HOME/fills-opus.csv"; rm -f "$IMP/policy-memory.txt"; export TE_MIN_FILLS=20; lc; unset TE_MIN_FILLS
 chk "R14: below the fill threshold with policy memory OFF the loop is stated as NOT closed, in report and push" 'grep -qF "Feedback loop: NOT closed yet. At 1 of 20 live fills" "$IMP/learncheck-$TE_DAY.txt" && grep -qF "Feedback loop: NOT closed yet" "$TE_CURL_LOG.body"'
 export TE_MIN_FILLS=1; lc_new 229; lc_good; printf 'day,R,risk_usd,dry_run\n2026-12-02,-1.0,0.7,False\n' > "$TE_HOME/fills-opus.csv"; printf '# x\nl\n' > "$IMP/policy-memory.txt"; lc; unset TE_MIN_FILLS
 chk "R14: at the threshold with policy memory ON the loop is stated as closed" 'grep -qF "Feedback loop: closed." "$IMP/learncheck-$TE_DAY.txt"'

@@ -382,23 +382,32 @@ git -C "$T/repo" checkout -q -f main
 
 # X: F3 policy memory waits for evidence like the code does
 export PY="$T/bin/fakepy"
-new 102; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 FAKE_NOLESSON=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
-chk "X: 1 live fill < default threshold, lessons-only call fails -> policy-memory.txt NOT written, state says WITHHELD, incident" \
+new 102; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 FAKE_NOLESSON=1 TE_PM_MIN_FILLS=20; rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X: 1 live fill < TE_PM_MIN_FILLS, lessons-only call fails -> policy-memory.txt NOT written, state says WITHHELD, incident" \
   '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "policy memory WITHHELD" <<<"$(inc)"'
 new 103; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 TE_PM_MIN_FILLS=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X2: at TE_PM_MIN_FILLS -> written and state says ACTIVE (positive control)" '[ -s "$IMP/policy-memory.txt" ] && grep -q "^ACTIVE" "$IMP/policy-memory.state"'
+# X6: the DEFAULT, with nothing set, is the behaviour that matters: one finished trade must reach the trader and the code
+# on the next session. The old defaults (20 fills) meant ~a month at ~0.5 trades/day before either happened, so a
+# regression back to batching would be invisible unless the default itself is asserted. Both gates, one trade, no env.
+new 107; closed; rwenv; mfills 1.53 -0.1; export FAKE_EDIT=1 TE_DEPLOY=1; unset TE_PM_MIN_FILLS TE_MIN_FILLS
+MB7=$(git -C "$T/repo" rev-parse main); rc=$(imp); git -C "$T/repo" checkout -q -f main
+chk "X6: one live fill, no env: the lesson reaches the trader by default (not withheld for a month)" \
+  '[ -s "$IMP/policy-memory.txt" ] && grep -q "^ACTIVE" "$IMP/policy-memory.state"'
+chk "X6: one live fill, no env: the code change deploys to main by default" \
+  '[ "$rc" = 0 ] && [ "$(git -C "$T/repo" rev-parse main)" != "$MB7" ]'
 # X5: a "no change tonight" night (agent edited nothing) used to exit before the policy-memory write, so the trader got no lessons on the common night
-new 106; closed; rwenv; mfills 1.53 -0.1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+new 106; closed; rwenv; mfills 1.53 -0.1; export TE_PM_MIN_FILLS=20; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X5: no-change night -> lessons-only policy-memory.txt still written, state WITHHELD" \
   '[ "$(head -1 "$IMP/policy-memory.txt" 2>/dev/null)" = "# as_of $DAY" ] && grep -q "lessons section only" "$IMP/policy-memory.state"'
 # X3: withholding must DELETE a leftover prior, not merely decline to write a new one. opus_trader.py feeds the
 # live trader any policy-memory.txt younger than TE_POLICY_MAX_AGE_H, so a stale-but-fresh file would still be
 # served while the state said WITHHELD - the trader would act on a prior the improver had decided to withhold.
 new 104; closed; rwenv; mfills 1.53 -0.1; mkdir -p "$IMP"; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"
-export FAKE_EDIT=1 FAKE_NOLESSON=1; unset TE_PM_MIN_FILLS; rc=$(imp); git -C "$T/repo" checkout -q -f main
+export FAKE_EDIT=1 FAKE_NOLESSON=1 TE_PM_MIN_FILLS=20; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X3: below the threshold with a LEFTOVER fresh policy-memory.txt -> the file is REMOVED, not left for the trader" \
   '[ ! -e "$IMP/policy-memory.txt" ] && grep -q "^WITHHELD" "$IMP/policy-memory.state" && grep -q "removed" "$IMP/policy-memory.state"'
-new 105; closed; rwenv; mfills 1.53 -0.1; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"; export FAKE_EDIT=1; rc=$(imp); git -C "$T/repo" checkout -q -f main
+new 105; closed; rwenv; mfills 1.53 -0.1; echo "LEFTOVER PRIOR" > "$IMP/policy-memory.txt"; export FAKE_EDIT=1 TE_PM_MIN_FILLS=20; rc=$(imp); git -C "$T/repo" checkout -q -f main
 chk "X4: below the threshold, lessons-only call works -> file holds ONLY the lessons section, state says so, night not failed" \
   '[ "$rc" = 0 ] && grep -q "LESSONS ONLY" "$IMP/policy-memory.txt" && ! grep -q "POLICY BODY\|LEFTOVER" "$IMP/policy-memory.txt" && grep -q "^WITHHELD.*lessons section only" "$IMP/policy-memory.state"'
 unset PY

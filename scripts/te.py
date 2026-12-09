@@ -421,11 +421,17 @@ def cmd_policy_memory(a):
 
 
 def cmd_advantage_table(a):
-    """READ-ONLY: per-day reward(Opus) - reward(baseline) for every learning-data day; unknown stays 'uncomputable', never 0.0."""
+    """READ-ONLY: per-day reward(Opus) - reward(baseline) for every learning-data day; unknown stays 'uncomputable', never 0.0.
+
+    --json also carries `latest` (the most recent COMPUTABLE day). The Dukascopy cache lands a day late, so
+    the current day is uncomputable by construction; a report that only ever asks for today prints
+    "NOT computable" forever while every earlier day is sitting on disk already answered. See cron/te-bars.sh.
+    """
+    import json as _json
     from executor import baseline
     rows, fills = _reward_data()
     days = sorted({r["day"] for r in rows if r.get("day")})
-    advs, bad = [], 0
+    advs, bad, per_day, latest = [], 0, [], None
     for d in days:
         row = next(r for r in reversed(rows) if r.get("day") == d)
         try:
@@ -434,13 +440,26 @@ def cmd_advantage_table(a):
             o = dict(advantage=None, reason=f"{type(e).__name__}: {e}")
         if o["advantage"] is None:
             bad += 1
-            print(f"{d}  traded {row.get('traded')}  uncomputable: {o.get('reason')}")
+            per_day.append(dict(day=d, traded=row.get("traded"), advantage=None, reason=o.get("reason")))
+            if not a.json:
+                print(f"{d}  traded {row.get('traded')}  uncomputable: {o.get('reason')}")
             continue
         advs.append(o["advantage"])
-        print(f"{d}  traded {row.get('traded')}  opus {o['opus']['total']:+.4f}  baseline {o['baseline']['score']['total']:+.4f}  advantage {o['advantage']:+.4f}")
-    mean = f"{sum(advs) / len(advs):+.4f}" if advs else "n/a"
+        rec = dict(day=d, traded=row.get("traded"), advantage=o["advantage"],
+                   opus=o["opus"]["total"], baseline=o["baseline"]["score"]["total"])
+        per_day.append(rec)
+        latest = rec                              # days are sorted, so the last computable one wins
+        if not a.json:
+            print(f"{d}  traded {row.get('traded')}  opus {o['opus']['total']:+.4f}  baseline {o['baseline']['score']['total']:+.4f}  advantage {o['advantage']:+.4f}")
     n = len(advs)
-    se = f"{(sum((x - sum(advs) / n) ** 2 for x in advs) / (n - 1)) ** 0.5 / n ** 0.5:.4f}" if n > 1 else "n/a"
+    mean_v = sum(advs) / n if n else None
+    se_v = ((sum((x - mean_v) ** 2 for x in advs) / (n - 1)) ** 0.5 / n ** 0.5) if n > 1 else None
+    if a.json:
+        print(_json.dumps(dict(days=per_day, latest=latest, mean=mean_v, se=se_v,
+                               n=n, uncomputable=bad, version=baseline.reward.VERSION), default=str))
+        return config.EXIT_OK if n else config.EXIT_FAIL
+    mean = f"{mean_v:+.4f}" if n else "n/a"
+    se = f"{se_v:.4f}" if se_v is not None else "n/a"
     print(f"MEAN ADVANTAGE: {mean} (se {se}) over {n} computable days ({bad} uncomputable)")
     return config.EXIT_OK
 
@@ -496,7 +515,7 @@ def main():
     r = sub.add_parser("policy-memory"); r.add_argument("--lessons-only", action="store_true", help="only the as-of header + nightly-research lessons"); r.set_defaults(f=cmd_policy_memory)
     for n, f in (("reward-table", cmd_reward_table), ("revert-candidates", cmd_revert_candidates)):
         sub.add_parser(n).set_defaults(f=f)
-    sub.add_parser("advantage-table").set_defaults(f=cmd_advantage_table)
+    t = sub.add_parser("advantage-table"); t.add_argument("--json", action="store_true"); t.set_defaults(f=cmd_advantage_table)
     r = sub.add_parser("advantage"); r.add_argument("--day", help="YYYY-MM-DD (default today)"); r.add_argument("--json", action="store_true"); r.set_defaults(f=cmd_advantage)
     r = sub.add_parser("report"); r.add_argument("--show-pnl", action="store_true"); r.set_defaults(f=cmd_report)
     a = ap.parse_args()

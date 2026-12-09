@@ -127,8 +127,14 @@ STALE="$(printf '%s\n' "$HYP" | sed -n 's/^STALE://p')"; HYP="$(printf '%s\n' "$
 # Days are deduped (last row for a day wins) and eras (code_sha) are never pooled: the headline mean covers today's era only, the table gives every era.
 # Vs-baseline comes from `te.py advantage` itself (reason and cache date included), so it reports a number the day the price cache is refreshed. Failure to answer is stated, never silent.
 ADV="$(timeout 90 "$PY" "$TE_PY" advantage --day "$DAY" --json 2>/dev/null | tail -1)"
+# The Dukascopy cache lands a day late (the feed 404s the current day), so `advantage --day $DAY` is uncomputable
+# BY CONSTRUCTION on the day it is asked. Asking only for today printed "NOT computable" on every single report
+# while 9 already-answered days sat in the cache. The table gives the latest computable day and the running mean,
+# which is the anchor that actually tells the reader whether the trader beats the mechanical rule. cron/te-bars.sh
+# keeps the cache fed; without it the table is stale too, and the line below says so rather than going silent.
+ADVT="$(timeout "${TE_ADVT_SECS:-600}" "$PY" "$TE_PY" advantage-table --json 2>/dev/null | tail -1)"
 RAN=0; [ -s "$L" ] && RAN=1
-RWD="$("$PY" -I - "$IMP/learning-data.jsonl" "$DAY" "$PLUG" "$ADV" "$FILLS" "$RAN" "$([ "$DAY" = "$TODAY" ] && echo today || echo "that day")" <<'PYEOF' 2>/dev/null
+RWD="$("$PY" -I - "$IMP/learning-data.jsonl" "$DAY" "$PLUG" "$ADV" "$FILLS" "$RAN" "$([ "$DAY" = "$TODAY" ] && echo today || echo "that day")" "$ADVT" <<'PYEOF' 2>/dev/null
 import json, sys
 byday = {}
 try:
@@ -164,15 +170,49 @@ def tag(dq, res):  # one plain sentence: a disciplined loss and a bad call must 
     if dq in ("early", "late"):
         return "Right idea, poor timing: judged to have entered too %s." % dq
     return "The call itself was not judged (no usable label)."
-def base_line(raw):  # R1: always say whether the comparison exists, and why not
+def base_line(raw, tbl=""):  # R1: always say whether the comparison exists, and why not
+    """Anchor THIS day if the cache reaches it; otherwise anchor on the latest day it does reach plus the running mean.
+
+    The old version reported only `advantage --day $DAY`. Dukascopy publishes a day late, so that call can never
+    succeed on the day the report runs, and every report said "NOT computable" while the same comparison had
+    already been computed for every earlier day. Saying "unanchored" when an anchor exists is not caution, it is
+    a wrong answer: it tells the reader a single bad day cannot be judged when in fact it can.
+    """
+    out = []
     try:
         a = json.loads(raw)
-        if a.get("advantage") is not None:
-            return "Vs mechanical baseline: %+.2f (this day's score minus what the simple rule-based baseline would have scored)." % a["advantage"]
-        why = str(a.get("reason") or "no reason given").replace("baseline uncomputable: ", "")
-        return "Vs mechanical baseline: NOT computable (%s). So a score is not yet 'better or worse than the baseline', whatever the number looks like." % why
     except Exception:
-        return "Vs mechanical baseline: could not be checked (te.py advantage gave no answer), so treat the score as unanchored."
+        a = {}
+    today_adv = a.get("advantage")
+    if today_adv is not None:
+        out.append("Vs mechanical baseline (same session, same scorer): %+.2f. Positive means the trader beat the simple rule, negative means the rule beat it." % today_adv)
+    try:
+        t = json.loads(tbl)
+    except Exception:
+        t = None
+    if not isinstance(t, dict) or not t.get("n"):
+        if today_adv is None:
+            why = str(a.get("reason") or "no reason given").replace("baseline uncomputable: ", "")
+            out.append("Vs mechanical baseline: NOT computable for this day (%s) and no earlier day could be compared either, so the score is unanchored. Check cron/te-bars.sh ran: the price cache feeds this comparison." % why)
+        return " ".join(out)
+    if today_adv is None:
+        why = str(a.get("reason") or "no reason given").replace("baseline uncomputable: ", "")
+        lat = t.get("latest") or {}
+        out.append("Vs mechanical baseline: this day is not comparable yet (%s) - the price feed publishes a day late, so today's comparison lands tomorrow, this is expected and NOT a failure." % why)
+        if lat.get("day"):
+            out.append("Most recent day that IS comparable, %s: %+.2f (trader %+.2f vs rule %+.2f)." % (lat["day"], lat["advantage"], lat["opus"], lat["baseline"]))
+    n, mean, se = t["n"], t.get("mean"), t.get("se")
+    # A mean without its noise band invites reading -0.12 as "losing". State both, and say which it is.
+    if se:
+        verdict = ("the trader is BEHIND the simple rule" if mean < -2 * se else
+                   "the trader is AHEAD of the simple rule" if mean > 2 * se else
+                   "too close to call: the gap is smaller than the noise, so neither is shown to be better")
+        out.append("Running mean advantage over %d comparable day(s): %+.2f (noise band +/-%.2f) - %s." % (n, mean, 2 * se, verdict))
+    else:
+        out.append("Running mean advantage over %d comparable day(s): %+.2f (only one day, so this is a single draw, not a measurement)." % (n, mean))
+    if t.get("uncomputable"):
+        out.append("%d day(s) could not be compared at all." % t["uncomputable"])
+    return " ".join(out)
 def money_line(fills, dayk):  # R3: demo money, never realised profit
     import csv
     try:
@@ -191,7 +231,7 @@ def money_line(fills, dayk):  # R3: demo money, never realised profit
     tot = sum(v for _, v in vals); td = [v for d, v in vals if d == dayk]
     today = "this day: %s" % ("no trade, $0.00" if not td else "%s$%.2f" % ("+" if sum(td) >= 0 else "-", abs(sum(td))))
     return ("Money view (DEMO account, not real money): %s; all %d live fills so far: %s$%.2f. That is what these same decisions would have made or lost at the demo's risk per trade, not realised profit." % (today, len(vals), "+" if tot >= 0 else "-", abs(tot)))
-print("BASE:" + base_line(sys.argv[4]))
+print("BASE:" + base_line(sys.argv[4], sys.argv[8] if len(sys.argv) > 8 else ""))
 print("MONEY:" + money_line(sys.argv[5], sys.argv[2]))
 try:
     day = sys.argv[2]
@@ -264,7 +304,7 @@ RWD="$(printf '%s\n' "$RWD" | grep -v '^SCORED:\|^VERDICT: \|^BASE:\|^MONEY:')"
 [ -z "$BASEL" ] || RWD="$BASEL"$'\n'"$RWD"; [ -z "$MONEYL" ] || RWD="$MONEYL"$'\n'"$RWD"
 [ -z "$RWD" ] || HYP="$HYP"$'\n'"$RWD"
 # mode line (informational, never a FAIL). Same count as te-improve.sh's NF= line so the two cannot disagree.
-NF=$(tail -n +2 "$FILLS" 2>/dev/null | grep -vic ',True,'); NF="${NF:-0}"; MINF="${TE_MIN_FILLS:-20}"
+NF=$(tail -n +2 "$FILLS" 2>/dev/null | grep -vic ',True,'); NF="${NF:-0}"; MINF="${TE_MIN_FILLS:-1}"
 if [ "$NF" -lt "$MINF" ]; then HYP="$HYP"$'\n'"Mode: RECORD + PROPOSE only - auto-deploy and hypothesis resolution are OFF until fill $MINF (currently $NF; ${SCORED:-0} scored days). It records and suggests only; nothing changes by itself."
 else HYP="$HYP"$'\n'"Mode: LIVE - auto-deploy enabled ($NF fills, threshold $MINF; ${SCORED:-0} scored days). It may apply its own fixes."; fi
 # policy memory state: the trader (opus_trader.py) reads improve/policy-memory.txt and ignores it when missing, empty or older than TE_POLICY_MAX_AGE_H (72): report that same test

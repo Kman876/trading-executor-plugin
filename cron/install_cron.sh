@@ -7,12 +7,17 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 TE_HOME="${TE_HOME:-$HOME/.trading-executor}"; CRON_DIR="$TE_HOME/cron"
 TAG="# te-cron"
-UNTIL=2026-11-08; REVIEW=2026-11-07; REMOVE=0
+# No default expiry: a stale hardcoded date silently REWINDS $CRON_DIR/EXPIRES on a bare re-install, and every
+# cron job starts with `expired && exit 0`, so a convenience default can disable the whole system without a word.
+# Re-installing keeps the current expiry unless --until says otherwise.
+UNTIL="$(cat "$CRON_DIR/EXPIRES" 2>/dev/null)"; REVIEW=""; REMOVE=0
 while [ $# -gt 0 ]; do case "$1" in
   --remove) REMOVE=1 ;; --until) UNTIL="$2"; shift ;; --review) REVIEW="$2"; shift ;;
   *) echo "unknown arg $1" >&2; exit 2 ;; esac; shift; done
 current="$(crontab -l 2>/dev/null | grep -v "$TAG" || true)"
 if [ $REMOVE = 1 ]; then printf '%s\n' "$current" | sed '/./,$!d' | crontab -; echo "removed all te-cron entries"; exit 0; fi
+[ -n "$UNTIL" ] || { echo "no expiry: pass --until YYYY-MM-DD (no EXPIRES file to keep)" >&2; exit 2; }
+[ -n "$REVIEW" ] || REVIEW="$(date -d "$UNTIL + 14 days" +%F)"
 date -d "$UNTIL" >/dev/null; date -d "$REVIEW" >/dev/null
 mkdir -p "$CRON_DIR"; echo "$UNTIL" > "$CRON_DIR/EXPIRES"
 job() { echo "$1 /bin/bash $DIR/$2 >>$CRON_DIR/cron.log 2>&1 $TAG"; }
@@ -28,6 +33,7 @@ job() { echo "$1 /bin/bash $DIR/$2 >>$CRON_DIR/cron.log 2>&1 $TAG"; }
   job "10 8 * * 1-5"     te-close.sh
   job "25 8 * * 1-5"     te-shadow.sh      # hindsight shadow signal log, read-only
   job "5 12,16 * * 1-5"  te-shadow.sh      # retries (idempotent: the day file is rewritten)
+  job "0 9,13 * * 1-5"   te-bars.sh        # Dukascopy bar cache for the baseline comparison (feed is a day late; 13:00 retries). Without this `te.py advantage` is uncomputable every day.
   job "20 8 * * 1-5"     te-digest.sh
   job "*/10 2-16 * * 1-5" te-monitor.sh     # checks the OTHER jobs ran and produced output; heals only the quote logger and shadow file
   job "30-59/5 1 * * 1-5" te-assure.sh      # independent end-to-end assurance board (read-only, no Opus): 01:30 through the London window

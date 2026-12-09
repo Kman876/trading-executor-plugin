@@ -8,10 +8,23 @@ exec 9>"$CRON_DIR/improve.lock"; flock -n 9 || exit 0
 IMP="$TE_HOME/improve"; mkdir -p "$IMP"; DAY="${TE_DAY:-$TODAY}"
 exec >>"$IMP/$DAY.log" 2>&1
 expired && { log "expired"; exit 0; }
+# A closed trade is the real start signal: executor/engine.py record_exit writes this file the moment the fill row lands,
+# win or lose, and spawns this script. Reinforcement must follow the trade it is about, so a trigger newer than the day's
+# .done re-opens the day: a trade that closes AFTER an earlier analysis (hold-to-exit, or a second entry) gets its own run
+# instead of being folded into tomorrow. Without a trigger nothing changes - the hourly slots behave exactly as before.
+TRIG="$CRON_DIR/exit-$DAY.trigger"
+if [ -f "$TRIG" ] && [ "$TRIG" -nt "$IMP/$DAY.done" ]; then
+  rm -f "$IMP/$DAY.done" "$IMP/$DAY.attempts" "$IMP/$DAY.lastfail"
+  log "exit trigger for $DAY: $(tr -d '\n' < "$TRIG" | cut -c1-200)"
+fi
 [ -f "$IMP/$DAY.done" ] && exit 0                       # hourly 08:40-16:40: first run after te-close does the work
 # hold-to-exit leaves the runner alive all day, so a live runner no longer means the day is unfinished: wait for te-close until 16:00, then analyse anyway.
-NOCLOSE=0; if [ ! -f "$CRON_DIR/close-$DAY.log" ]; then [ "$(date +%H)" -ge 16 ] || exit 0; NOCLOSE=1; fi
-DEPLOY="${TE_DEPLOY:-$([ "$(date +%u)" = 5 ] && echo 0 || echo 1)}"
+# An exit trigger overrides that wait entirely - the trade is finished, which is the only thing the wait was ever proxying for.
+NOCLOSE=0
+if [ ! -f "$CRON_DIR/close-$DAY.log" ] && [ ! -f "$TRIG" ]; then [ "$(date +%H)" -ge 16 ] || exit 0; NOCLOSE=1; fi
+# Friday used to be analyze-only, which parked Friday's lesson until Monday - a weekly batch by another name. Every day
+# deploys now; the per-day baseline comparison and the revert net are what catch a bad change, not the day of the week.
+DEPLOY="${TE_DEPLOY:-1}"
 cd "$PLUG" || exit 1
 inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
 # the 17:30 te-learncheck only ran once: after a successful (possibly retried) night, re-render its report quietly (TE_DRY=1: no push, no write) over the stored file. Never fails the night.
@@ -260,7 +273,7 @@ BADT="$(git diff --name-status --no-renames "$BASE"..HEAD -- tests | grep -v '^A
 # policy memory write, as a function: a "no change tonight" night passed the agent and the validator too, and its lessons must reach the trader (it used to exit before this)
 pm_write() {
 NF=$(tail -n +2 "$SNAP/f" 2>/dev/null | grep -vic ',True,'); NF=${NF:-0}   # grep -c prints 0 and exits 1 on no match: `|| echo 0` made NF "0\n0", which errored the -lt test and skipped the cap
-PMN="${TE_PM_MIN_FILLS:-${TE_MIN_FILLS:-20}}"
+PMN="${TE_PM_MIN_FILLS:-${TE_MIN_FILLS:-1}}"
 if [ "${TE_DRY:-0}" != 1 ]; then PM="$IMP/policy-memory.txt"
   if [ "$NF" -lt "$PMN" ]; then
     # Writing the state is not enough: NOT writing a new .txt leaves any EARLIER one on disk, and
@@ -288,11 +301,16 @@ GC="tools/.gate-main.sh"; git show main:tools/gate-check.sh > "$GC" 2>/dev/null;
 grep -q '^REPLAY: worse' "$IMP/$DAY.verdict" 2>/dev/null && back "replay worse; discarded $BR"
 # the night passed every check: only now may its policy memory reach the next 02:00 live prompt. Temp file in the same dir + mv: the live trader never reads a half-written file. Never on a failure path or a dry run.
 # F3: the live trader reads this file, so it is the thing that must wait for evidence, not just the code. Same discipline as the deploy gate, own documented threshold:
-# TE_PM_MIN_FILLS (default = TE_MIN_FILLS, 20 live fills). Below it NO file is written; improve/policy-memory.state says which state it is in (WITHHELD/ACTIVE, fills, threshold, day) for any reader (17:30 report) and an incident is logged.
+# TE_PM_MIN_FILLS (default = TE_MIN_FILLS, 1 live fill). Below it NO file is written; improve/policy-memory.state says which state it is in (WITHHELD/ACTIVE, fills, threshold, day) for any reader (17:30 report) and an incident is logged.
 pm_write
-# "not worse" cannot tell an improvement from noise on a few trades: nothing auto-deploys until the live-fill history is big enough. The branch is kept to merge by hand.
-if [ "$NF" -lt "${TE_MIN_FILLS:-20}" ]; then git checkout -q main
-  inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-20} (merge by hand: git merge --ff-only $BR)"; relc; exit 0; fi
+# TE_MIN_FILLS default is 1: one finished trade earns one learning cycle. The old default of 20 meant roughly a month at
+# ~0.5 trades/day before any lesson reached the strategy, which is not caution, it is a feedback loop too slow to be one.
+# What protects a change is not the number of trades BEFORE it, it is what measures it AFTER: main's gate-check, the
+# replay verdict (never "worse"), the protected-file and DEMO locks above, and the per-day baseline comparison
+# (executor/baseline.py) that scores each session against the mechanical rule, so a bad change shows up the next day
+# rather than in a month. Set TE_MIN_FILLS higher to go back to batching.
+if [ "$NF" -lt "${TE_MIN_FILLS:-1}" ]; then git checkout -q main
+  inc "proposed a change on $BR, NOT deployed: $NF live fills < ${TE_MIN_FILLS:-1} (merge by hand: git merge --ff-only $BR)"; relc; exit 0; fi
 if [ "$DEPLOY" != 1 ] || [ "${TE_DRY:-0}" = 1 ]; then git checkout -q main; log "passed, not deployed (deploy=$DEPLOY dry=${TE_DRY:-0}); branch kept"; relc; exit 0; fi
 git checkout -q main && git merge -q --ff-only "$BR" || back "merge failed"
 git push -q origin main || inc "push failed (deployed locally anyway)"

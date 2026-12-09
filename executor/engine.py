@@ -13,7 +13,11 @@ Broker interface (all times are naive UTC pandas Timestamps; bar index = bar OPE
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
+import subprocess
 import time
+from pathlib import Path
 
 import pandas as pd
 
@@ -352,6 +356,44 @@ class Engine:
         journal.append_fill(p, config.FILLS_OPUS, journal.FILL_FIELDS_OPUS) if self.decider is not None else journal.append_fill(p)
         self.pending = None
         self._risk0, self._entry_t, self._no_risk_logged = None, None, False
+        self._fire_learning(p)
+
+    def _fire_learning(self, p: dict) -> None:
+        """The trade is over, win or lose: start the learning cycle NOW, not on the next clock slot.
+
+        Reinforcement has to follow the trade it is about. The improver used to run at a fixed 08:40, but hold-to-exit
+        keeps positions open past the session, so the day's only trade routinely closed hours AFTER its own analysis
+        window and waited for the next hourly slot (or 16:00) to be looked at. Scoring the day late is the same bug as
+        scoring it never: by the time the lesson lands the next session has already been decided on the old prior.
+
+        The trigger file is the contract: it records the exit that earned the run, and it is what lets the improver
+        skip its "wait for te-close or 16:00" guard. The detached spawn is only an optimisation on top of it - if the
+        spawn fails, the file is still there and the hourly cron picks the day up exactly as before, so a failure here
+        can never lose a day. Nothing in this method may raise: an exit must complete even if the learning cycle
+        cannot start.
+        """
+        try:
+            d = config.TE_HOME / "cron"
+            d.mkdir(parents=True, exist_ok=True)
+            day = str(p.get("day") or pd.Timestamp(p["exit_t"]).date())
+            (d / f"exit-{day}.trigger").write_text(
+                json.dumps({"day": day, "exit_t": str(p.get("exit_t")), "reason": p.get("reason"),
+                            "R": p.get("R"), "pips": p.get("pips"), "dry_run": bool(self.dry_flag)}) + "\n")
+            journal.event("learning_triggered", day=day, reason=p.get("reason"), R=p.get("R"))
+            if self.dry_flag:            # a dry run writes the trigger for the tests/report but must not deploy code
+                return
+            plug = os.environ.get("TE_PLUGIN", str(Path.home() / "trading-executor-plugin"))
+            script = Path(plug) / "cron" / "te-improve.sh"
+            if not script.exists():
+                journal.event("telemetry_error", error=f"learning trigger: {script} missing")
+                return
+            log = config.TE_HOME / "cron" / "improve-spawn.log"
+            with open(log, "ab") as fh:  # detached: the runner never waits for Claude and survives its failures
+                subprocess.Popen(["setsid", "bash", str(script)], cwd=plug, stdin=subprocess.DEVNULL,
+                                 stdout=fh, stderr=fh, start_new_session=True,
+                                 env={**os.environ, "TE_DAY": day, "TE_TRIGGER": "exit"})
+        except Exception as e:                                 # a failed learning start must never break an exit
+            journal.event("telemetry_error", error=f"learning trigger: {e!r}")
 
     def _excursions(self, p: dict, pip: float) -> None:
         """MFE/MAE in R from closed bid bars between entry and exit (approximate: ignores the spread on shorts)."""
