@@ -43,6 +43,30 @@ def load_fills():
     return fills
 
 
+def load_hindsight():
+    """Load Opus hindsight replay records, keyed by day."""
+    hs = {}
+    jl = config.TE_HOME / "improve" / "opus-hindsight.jsonl"
+    if jl.exists():
+        for ln in jl.read_text().splitlines():
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("day"):
+                hs[r["day"]] = r
+    # also check individual day files
+    imp = config.TE_HOME / "improve"
+    for f in sorted(imp.glob("opus-hindsight-*.json")):
+        try:
+            r = json.loads(f.read_text())
+            if isinstance(r, dict) and r.get("day"):
+                hs[r["day"]] = r
+        except (ValueError, OSError):
+            pass
+    return hs
+
+
 def largest_penalty(c):
     if not isinstance(c, dict):
         return None
@@ -50,8 +74,9 @@ def largest_penalty(c):
     return min(neg, key=neg.get) if neg else None
 
 
-def build_graph(rows, fills):
+def build_graph(rows, fills, hindsight=None):
     """Build a memory graph with nodes (sessions) and edges (shared patterns)."""
+    hindsight = hindsight or {}
     nodes = []
     by_penalty = defaultdict(list)
     by_label = defaultdict(list)
@@ -90,6 +115,18 @@ def build_graph(rows, fills):
             node["slip_pips"] = _float(fill.get("slip_pips"))
             if fill.get("note"):
                 node["opus_note"] = fill["note"][:200]
+
+        # opus hindsight replay
+        hs = hindsight.get(day)
+        if hs:
+            node["opus_hindsight"] = {
+                "action": hs.get("action"),
+                "reason": (hs.get("reason") or "")[:200],
+                "armed": hs.get("armed"),
+                "had_signal": hs.get("had_signal"),
+                "latency_s": hs.get("latency_s"),
+                "error": hs.get("error"),
+            }
 
         # reward breakdown
         rc = r.get("reward_components", {})
@@ -189,7 +226,9 @@ def render_for_trader(graph):
         pen = f" [penalty: {n['largest_penalty']}]" if n.get("largest_penalty") else ""
         shadow = f" (shadow: {n.get('shadow_signals', 0)} signals, best {n.get('shadow_best_R', '?')}R)" if n.get("shadow_signals") else ""
         note = f" Opus: {n.get('opus_note', '')[:100]}" if n.get("opus_note") else ""
-        lines.append(f"  {n['day']}: {tag} {r} {n.get('decision_quality', '?')}{pen}{shadow}{note}")
+        hs = n.get("opus_hindsight", {})
+        hs_tag = f" [hindsight: {hs.get('action', '?')}]" if hs else ""
+        lines.append(f"  {n['day']}: {tag} {r} {n.get('decision_quality', '?')}{pen}{shadow}{hs_tag}{note}")
     lines.append("")
 
     # corrections
@@ -215,7 +254,8 @@ def render_for_trader(graph):
 if __name__ == "__main__":
     rows = load_rows()
     fills = load_fills()
-    graph = build_graph(rows, fills)
+    hs = load_hindsight()
+    graph = build_graph(rows, fills, hs)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(graph, indent=1, default=str))
 
