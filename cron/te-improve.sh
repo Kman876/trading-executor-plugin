@@ -31,7 +31,13 @@ inc() { echo "$DAY improver: $*" >> "$IMP/incidents.md"; log "$*"; }
 relc() { local t; t="$(mktemp "$IMP/.lc.XXXXXX")" && TE_DAY="$DAY" TE_DRY=1 bash "$(dirname "$0")/te-learncheck.sh" 2>/dev/null | sed 's/^\[dry\] //' > "$t"; if [ -s "$t" ]; then mv -f "$t" "$IMP/learncheck-$DAY.txt"; else rm -f "$t"; inc "learncheck refresh failed"; fi; true; }
 # .done is written only once the agent is about to run: a skip that did no work (dirty tree, failed checkout) must leave the day retryable at the next hourly slot.
 # Duplicate work is still impossible: flock above stops overlap, and .done exists from here on for every path that ran the agent.
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { inc "dirty worktree, skipped (retrying at the next hourly slot)"; exit 0; }
+_TE_STASHED=""
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  git stash push -q -m "te-improve auto-stash $DAY" || { inc "dirty worktree and stash failed, skipped (retrying at the next hourly slot)"; exit 0; }
+  _TE_STASHED=1; inc "dirty worktree stashed ($(git stash list | head -1 | cut -d: -f1))"
+fi
+_unstash() { [ -z "$_TE_STASHED" ] && return 0; git checkout -q main 2>/dev/null; git stash pop -q 2>/dev/null && _TE_STASHED="" || log "stash pop failed; run 'git stash pop' by hand"; }
+# _unstash is folded into the later trap statements
 git checkout -q main || { inc "checkout main failed (retrying at the next hourly slot)"; exit 0; }
 touch "$IMP/$DAY.done"
 # R7 needs the day's USDJPY minute bars in the researcher cache, or the missed-setup control is INERT; fetch them (cached files are skipped, a failure only leaves the control inert)
@@ -55,7 +61,7 @@ SNAP="$(mktemp -d "${TMPDIR:-/tmp}/.cache-XXXXXXXX")"; chmod 700 "$SNAP"
 if [ -e "$TE_HOME/fills-opus.csv" ]; then cp "$TE_HOME/fills-opus.csv" "$SNAP/f" || { alert "improver $DAY: fills-opus.csv unreadable, agent NOT run (fail closed)"; inc "fills-opus.csv unreadable: agent not run"; rm -f "$IMP/$DAY.done"; git checkout -q -f main; exit 0; }; else : > "$SNAP/f"; NOFILLS=1; fi; { cat "$IMP/learning-data.jsonl" 2>/dev/null || true; } > "$SNAP/l"; chmod 400 "$SNAP/f" "$SNAP/l"
 SNAPH="$(sha256sum "$SNAP/f" "$SNAP/l" | cut -d' ' -f1 | tr -d '\n')"; chmod 500 "$SNAP"
 CTRL="$SNAP.controls"                                   # outside the dir only so python can write it after the dir is read-only
-OUT="$(mktemp)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT"' EXIT
+OUT="$(mktemp)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT"; _unstash' EXIT
 timeout 5400 "$CLAUDE_BIN" -p "$P" --model "${TE_IMPROVE_MODEL:-claude-opus-5-5}" --permission-mode acceptEdits \
   --allowedTools "Bash Read Edit Write Glob Grep WebSearch WebFetch Skill mcp__plugin_surf_surf__*" < /dev/null 2>&1 | tee "$OUT"; RC=${PIPESTATUS[0]}; log "claude rc=$RC"
 back() { git checkout -q -f main; inc "$1"; exit 0; }
@@ -114,7 +120,7 @@ RWL="$(grep -m1 '^REWARD:' "$V" 2>/dev/null)"
 # PRINCIPLE: the graded agent is never graded by its own copy of the grader. The branch holds the agent's edits, so grade with main's reward.py.
 RWTMP="$(mktemp --suffix=.py)"
 git show "$BASE:executor/reward.py" > "$RWTMP" 2>/dev/null || : > "$RWTMP"   # BASE == main (checked above)
-LHTMP="$(mktemp --suffix=.py)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT" "$RWTMP" "$LHTMP"' EXIT
+LHTMP="$(mktemp --suffix=.py)"; trap 'chmod -R u+w "$SNAP" 2>/dev/null; rm -rf "$SNAP" "$CTRL" "$OUT" "$RWTMP" "$LHTMP"; _unstash' EXIT
 git show "$BASE:scripts/label-history.py" > "$LHTMP" 2>/dev/null || : > "$LHTMP"
 export FINALTRY=$([ "$(cat "$IMP/$DAY.attempts" 2>/dev/null || echo 1)" -ge "${TE_IMPROVE_TRIES:-3}" ] && echo 1 || echo 0)   # last try: an uncomputable replay must not lose the day
 export LESSON="$(grep -h '^LESSON:' "$V" 2>/dev/null)" NEWTXT="$NEW"   # exported: the python below reads them from its environment
