@@ -33,7 +33,14 @@ if [ "${TE_SKIP_OPUS:-0}" != 1 ]; then
   case "$O" in *OK*) pass "Opus 5.5 operator answers ($MODEL)" ;; *) warn "Opus operator did not answer (auth expired?): the shell gate still decides, but there is no AI repair: ${O:0:80}" ;; esac
 fi
 if [ "${TE_SKIP_TESTS:-0}" != 1 ] && [ -d "$PLUG/tests" ]; then
-  BAD=""; for t in "$PLUG"/tests/test_*.py; do (cd "$PLUG" && TE_HOME="$(mktemp -d)" timeout 120 "$PY" "$t" >/dev/null 2>&1) || BAD="$BAD $(basename "$t")"; done
+  # keep each failing test's output: a thrown-away failure cannot be diagnosed the next morning
+  TLOG="$CRON_DIR/testfail-$(date +%F).log"
+  BAD=""; for t in "$PLUG"/tests/test_*.py; do
+    TOUT="$(cd "$PLUG" && TE_HOME="$(mktemp -d)" timeout 120 "$PY" "$t" 2>&1)" || {
+      BAD="$BAD $(basename "$t")"
+      { echo "=== $(date +%FT%T) $(basename "$t") rc=nonzero"; echo "$TOUT" | tail -40; } >> "$TLOG"
+    }
+  done
   [ -z "$BAD" ] && pass "offline unit tests (broker, engine, journal, risk, parity) all pass" || fail "unit tests failing:$BAD (code edited and broken?)"
 fi
 
@@ -49,7 +56,7 @@ echo "containers=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^(wolf
 echo "sddm=$(systemctl is-active sddm 2>/dev/null)"
 echo "dmesg_errs=$(dmesg 2>/dev/null | grep -ciE 'ring gfx|GPU Recovery|amdgpu.*reset|ring.*timeout|I/O error|ata[0-9].*(fail|error)|nvme.*(reset|timeout)')"
 systemctl --user show te-mt5 -p ActiveState,SubState,NRestarts,MemoryCurrent 2>/dev/null
-echo "xvfb=$(pgrep -fc 'Xvfb :99')"; echo "terminal=$(pgrep -fc 'terminal64.exe /portable')"; echo "rpyc=$(pgrep -fc 'rpyc_classic')"; echo "wineserver=$(pgrep -fc wineserver)"
+echo "xvfb=$(pgrep -fc 'Xvfb :99')"; echo "terminal=$(pgrep -fc 'terminal64.exe.*/portable')"; echo "rpyc=$(pgrep -fc 'rpyc_classic')"; echo "wineserver=$(pgrep -fc wineserver)"
 echo "listen_local=$(ss -ltn 2>/dev/null | grep -c '127.0.0.1:18812')"; echo "listen_any=$(ss -ltn 2>/dev/null | grep -cE '(0.0.0.0|\[::\]|\*):18812')"
 CI="$HOME/.mt5/prefix/drive_c/Program Files/MetaTrader 5/Config/common.ini"
 echo "experts=$(iconv -f UTF-16 -t UTF-8 "$CI" 2>/dev/null | tr -d '\r' | awk '/^\[Experts\]/{s=1;next} /^\[/{s=0} s' | grep -cE '^(Enabled|AllowLiveTrading)=1')"

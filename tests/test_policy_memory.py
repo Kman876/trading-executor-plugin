@@ -6,6 +6,10 @@ from _util import check, done
 import pandas as pd
 from executor import config, opus_trader as ot
 
+# cron/lib.sh exports TE_POLICY_MAX_AGE_H=72 for the live runner; the checks below
+# assert opus_trader's 48h default, so the inherited override must not leak in.
+os.environ.pop("TE_POLICY_MAX_AGE_H", None)
+
 idx = pd.date_range("2026-12-01 07:00", periods=40, freq="5min")
 bars = pd.DataFrame({"open": 150.0, "high": 150.1, "low": 149.9, "close": 150.0}, index=idx)
 Q = dict(bid=150.000, ask=150.010, time=idx[-1])
