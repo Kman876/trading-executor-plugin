@@ -18,3 +18,17 @@ $(tail -n 15 "$CRON_DIR/run-$TODAY.log" 2>/dev/null)
 $(tail -n 15 "$CRON_DIR/session-$TODAY.log" 2>/dev/null)
 --- end ---"
 { echo "Digest $TODAY, written $(date '+%F %T %Z'), model $MODEL"; opus "$PROMPT"; } > "$DIGESTS/$TODAY.txt"
+
+# Refresh policy memory unconditionally so the trader is never blind, even if tonight's improver fails.
+# The improver overwrites it again later with its own scored version; this is a safety net.
+PM="$TE_HOME/improve/policy-memory.txt"; PMT="$(mktemp "$PM.XXXXXX" 2>/dev/null)"
+if [ -n "$PMT" ]; then
+  NF=$(tail -n +2 "$TE_HOME/fills-opus.csv" 2>/dev/null | grep -vic ',True,' || echo 0)
+  PMN="${TE_PM_MIN_FILLS:-${TE_MIN_FILLS:-1}}"
+  if [ "$NF" -lt "$PMN" ]; then
+    { echo "# as_of $TODAY"; timeout 600 "$PY" "$TE_PY" policy-memory --lessons-only 2>/dev/null; } > "$PMT"
+  else
+    { echo "# as_of $TODAY"; timeout 600 "$PY" "$TE_PY" policy-memory 2>/dev/null; } > "$PMT"
+  fi
+  if [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; else rm -f "$PMT"; fi
+fi
