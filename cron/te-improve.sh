@@ -50,6 +50,18 @@ P="$(sed -e "s|{{DAY}}|$DAY|g" -e "s|{{DEPLOY}}|$DEPLOY|g" -e "s|{{IMP}}|$IMP|g"
 LF=""; [ -s "$IMP/$DAY.lastfail" ] && LF="The previous attempt tonight was rejected for this reason, fix exactly that: $(cat "$IMP/$DAY.lastfail")"
 shopt -u patsub_replacement 2>/dev/null; P="${P//\{\{LASTFAIL\}\}/$LF}"
 log "== improver $DAY deploy=$DEPLOY base=${BASE:0:12}"
+# Remove a backfilled auto-row (from ensure-row.py) so the agent writes its own richer one.
+# The snapshot taken below won't contain it, so the tamper check won't see a "lost row".
+"$PY" -I -c '
+import json, sys
+f, d = sys.argv[1:]
+try: lines = open(f).read().splitlines()
+except OSError: sys.exit()
+kept = [l for l in lines if not (l.strip() and (lambda r: isinstance(r, dict) and r.get("day") == d and r.get("backfilled"))(json.loads(l)))]
+if len(kept) < len(lines):
+    open(f, "w").write("\n".join(kept) + ("\n" if kept else ""))
+    print("removed backfilled row for %s" % d)
+' "$IMP/learning-data.jsonl" "$DAY" 2>/dev/null || true
 LB=$(stat -c %s "$IMP/learnings.md" 2>/dev/null || echo 0)   # learnings.md survives the branch discard: only text appended after this point counts
 # R10: the agent has Bash+Write and owns the same uid as fills-opus.csv, so the file the grader checks claims against is writable by the graded agent.
 # Everything graded is therefore SNAPSHOTTED here, before the agent exists, into a 0700 dir the prompt never names, and graded from the snapshot only. At the end the live file is
