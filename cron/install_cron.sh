@@ -33,6 +33,7 @@ job() { echo "$1 /bin/bash $DIR/$2 >>$CRON_DIR/cron.log 2>&1 $TAG"; }
   job "10 8 * * 1-5"     te-close.sh
   job "25 8 * * 1-5"     te-shadow.sh      # hindsight shadow signal log, read-only
   job "5 12,16 * * 1-5"  te-shadow.sh      # retries (idempotent: the day file is rewritten)
+  job "30 8 * * 1-5"     te-ensure-row.sh  # safety net: minimal learning-data row from fills+shadow; the improver enriches it
   job "0 9,13 * * 1-5"   te-bars.sh        # Dukascopy bar cache for the baseline comparison (feed is a day late; 13:00 retries). Without this `te.py advantage` is uncomputable every day.
   job "20 8 * * 1-5"     te-digest.sh
   job "*/10 2-16 * * 1-5" te-monitor.sh     # checks the OTHER jobs ran and produced output; heals only the quote logger and shadow file
