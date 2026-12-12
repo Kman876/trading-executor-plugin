@@ -32,3 +32,6 @@ if [ -n "$PMT" ]; then
   fi
   if [ "$(wc -l < "$PMT")" -gt 1 ]; then mv -f "$PMT" "$PM"; else rm -f "$PMT"; fi
 fi
+
+# Rebuild the memory graph (structured session history for the trader).
+timeout 120 "$PY" -I "$PLUG/scripts/build-memory-graph.py" >>"$CRON_DIR/digest-$TODAY.log" 2>&1 || true

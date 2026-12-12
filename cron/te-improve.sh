@@ -321,6 +321,8 @@ grep -q '^REPLAY: worse' "$IMP/$DAY.verdict" 2>/dev/null && back "replay worse; 
 # F3: the live trader reads this file, so it is the thing that must wait for evidence, not just the code. Same discipline as the deploy gate, own documented threshold:
 # TE_PM_MIN_FILLS (default = TE_MIN_FILLS, 1 live fill). Below it NO file is written; improve/policy-memory.state says which state it is in (WITHHELD/ACTIVE, fills, threshold, day) for any reader (17:30 report) and an incident is logged.
 pm_write
+# rebuild the memory graph (structured session history for the trader)
+timeout 120 "$PY" -I "$PLUG/scripts/build-memory-graph.py" >>"$IMP/$DAY.log" 2>&1 || true
 # TE_MIN_FILLS default is 1: one finished trade earns one learning cycle. The old default of 20 meant roughly a month at
 # ~0.5 trades/day before any lesson reached the strategy, which is not caution, it is a feedback loop too slow to be one.
 # What protects a change is not the number of trades BEFORE it, it is what measures it AFTER: main's gate-check, the
