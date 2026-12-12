@@ -1,5 +1,6 @@
 """Independent quote logger: one row a minute to its own file, read-only, survives a dead bridge, never touches events.jsonl / fills.csv."""
 import _util
+_util.fresh_home()
 from _util import check, done
 import os
 import pandas as pd

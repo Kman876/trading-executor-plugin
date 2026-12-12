@@ -1,6 +1,7 @@
 """G8: audit trail and report."""
 import json, subprocess, sys, os
 import _util
+_util.fresh_home()
 from _util import check, done
 import pandas as pd
 from executor import config, journal, opus_trader as ot

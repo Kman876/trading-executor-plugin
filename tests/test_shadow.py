@@ -1,5 +1,6 @@
 """Shadow signal recorder: replays the frozen signal over closed bars (read-only, hindsight). Parity with the backtest, spread/label sources, conventions."""
 import _util
+_util.fresh_home()
 from _util import check, done
 import datetime as dt
 import json

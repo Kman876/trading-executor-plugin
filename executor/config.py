@@ -30,6 +30,21 @@ DAY_START = TE_HOME / "day_start.json"    # first runner step per day and mode; 
 EXIT_OK, EXIT_FAIL, EXIT_UNREACHABLE, EXIT_REFUSED = 0, 1, 2, 3
 
 
+def reinit():
+    """Re-read TE_HOME from env and update all derived paths. For tests that set a fresh TE_HOME."""
+    global TE_HOME, RESEARCH, LOGIN, STOP_FILE, STRATEGY_FILE, STATE_FILE, FILLS_CSV, EVENTS, LEDGER, ERRATA
+    global FILLS_OPUS, DECISIONS, DECIDER_FILE, ARMED, MODE_OWNER, TWO_MODES, CHARTS_DIR, PROMPTS_DIR, DAY_START
+    TE_HOME = Path(os.environ.get("TE_HOME", Path.home() / ".trading-executor"))
+    RESEARCH = Path(os.environ.get("TE_RESEARCH", Path.home() / "trading-researcher"))
+    LOGIN = Path(os.environ.get("TE_LOGIN", Path.home() / ".trading-executor-login"))
+    STOP_FILE = TE_HOME / "STOP"; STRATEGY_FILE = TE_HOME / "strategy.json"; STATE_FILE = TE_HOME / "state.json"
+    FILLS_CSV = TE_HOME / "fills.csv"; EVENTS = TE_HOME / "events.jsonl"; LEDGER = TE_HOME / "day_ledger.json"
+    ERRATA = TE_HOME / "errata.json"; FILLS_OPUS = TE_HOME / "fills-opus.csv"
+    DECISIONS = TE_HOME / "opus_decisions.jsonl"; DECIDER_FILE = TE_HOME / "decider"
+    ARMED = TE_HOME / "opus_armed.json"; MODE_OWNER = TE_HOME / "mode_owner.json"; TWO_MODES = TE_HOME / "two_modes"
+    CHARTS_DIR = TE_HOME / "charts"; PROMPTS_DIR = TE_HOME / "opus_prompts"; DAY_START = TE_HOME / "day_start.json"
+
+
 def ensure_home() -> None:
     TE_HOME.mkdir(parents=True, exist_ok=True)
 

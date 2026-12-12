@@ -10,6 +10,7 @@ intraday = config.research_import()
 spec = importlib.util.spec_from_file_location("label_history", os.path.join(HERE, "..", "scripts", "label-history.py"))
 lh = importlib.util.module_from_spec(spec); spec.loader.exec_module(lh)
 from executor import shadow
+_orig_spread_for = shadow.spread_for
 shadow.spread_for = lambda day, intr, pair, hour, *a, **k: (1.0, "model")   # 1 pip = 0.01, same patch the script applies
 FAILS = 0
 def check(name, ok, detail=""):
@@ -74,6 +75,7 @@ except SystemExit as e:
     ok = e.code != 0
 check("refuses learning-data.jsonl", ok)
 
+shadow.spread_for = _orig_spread_for
 if FAILS:
     print(f"{FAILS} FAILED"); sys.exit(1)
 print("LABEL HISTORY OK")

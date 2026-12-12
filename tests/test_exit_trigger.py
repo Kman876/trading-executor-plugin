@@ -13,6 +13,7 @@ os.environ["TE_HOME"] = T
 os.environ["TE_PLUGIN"] = T + "/nonexistent-plugin"      # no te-improve.sh: spawn is skipped, trigger still written
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+from executor import config; config.reinit()               # noqa: E402
 from executor import engine                                # noqa: E402
 
 fails = []
