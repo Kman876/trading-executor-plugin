@@ -22,7 +22,7 @@ from . import config, journal
 from .risk import Limits
 from .signal_live import ZFadeLive
 
-MODEL = os.environ.get("TE_MODEL", "claude-fable-5-2")   # cron passes TE_MODEL through; see cron/lib.sh
+MODEL = os.environ.get("TE_MODEL", "claude-opus-5-5")   # cron passes TE_MODEL through; see cron/lib.sh
 TIMEOUT_S = 170                 # an entry made later than this after the bar close would be stale; the runner wakes every 300 s
 MAX_CALLS_PER_DAY = 90          # cost cap: ~48 entry bars + position management
 MAX_DRIFT_PIPS = 3.0            # the engine refuses an entry if price moved this far from the quote Opus decided on
