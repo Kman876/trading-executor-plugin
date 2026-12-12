@@ -8,6 +8,7 @@ from executor import config, journal, opus_trader as ot
 from executor.engine import Engine
 from executor.risk import Limits
 import test_parity as tp
+_util.fresh_home()
 
 BAR = pd.Timedelta(minutes=5)
 NOW = pd.Timestamp("2026-10-28 08:25:05")               # bars closed through the 08:20 bar

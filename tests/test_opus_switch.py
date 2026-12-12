@@ -10,6 +10,7 @@ from executor.risk import Limits
 import te
 
 import json, test_parity as tp
+_util.fresh_home()
 config.STRATEGY_FILE.write_text(json.dumps(tp.STRAT))
 LOGIN = dict(login="123", password="", server="Broker-Demo", allowed_servers="Broker-Demo", symbol="USDJPY", server_utc_offset_hours="2")
 te._bridge = lambda login: Fake()
