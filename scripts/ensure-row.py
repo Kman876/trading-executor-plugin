@@ -99,6 +99,39 @@ if traded:
 else:
     row["decision_quality"] = "no_setup"  # default; the improver can override to "missed" after checking
 
+# read shadow CSV for hindsight data (signals the z-fade fired, whether or not a trade was taken)
+shadow_path = config.TE_HOME / f"shadow-{DAY}.csv"
+shadow_signals = []
+if shadow_path.exists():
+    try:
+        with open(shadow_path, newline="") as fh:
+            for sr in csv.DictReader(fh):
+                if sr.get("signal") == "1" and sr.get("hs_R"):
+                    try:
+                        shadow_signals.append({
+                            "bar": sr["bar_utc"],
+                            "z": round(float(sr.get("z", 0)), 2),
+                            "hs_R": round(float(sr["hs_R"]), 3),
+                            "hs_reason": sr.get("hs_reason", ""),
+                            "first": sr.get("first_signal") == "1",
+                            "runner": sr.get("runner", ""),
+                        })
+                    except (ValueError, TypeError):
+                        pass
+    except (OSError, csv.Error):
+        pass
+if shadow_signals:
+    row["shadow_signals"] = len(shadow_signals)
+    first = next((s for s in shadow_signals if s["first"]), None)
+    row["shadow_first_signal"] = first if first else shadow_signals[0]
+    row["shadow_best_R"] = max(s["hs_R"] for s in shadow_signals)
+    row["shadow_worst_R"] = min(s["hs_R"] for s in shadow_signals)
+    # on a no-trade day, check if any signal would have been profitable (setup_existed hint)
+    if not traded:
+        best = max(s["hs_R"] for s in shadow_signals)
+        if best >= 0.25:
+            row["shadow_setup_existed"] = True
+
 # compute reward
 try:
     s = reward.score(row, fill)
