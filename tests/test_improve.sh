@@ -367,11 +367,12 @@ rchk "R11b: code_sha not hex -> rejected" 'retried && grep -q "is not a commit o
 new 127; closed; rwenv; mfills 1.53 -0.1; export FAKE_FILLS_EDIT=1; rc=$(imp)
 chk "R10: agent edits the live fills-opus.csv to a bigger win mid-run -> tamper (graded from snapshot), not retried" '[ ! -e "$IMP/$DAY.attempts" ] && grep -q "ground truth tampered" <<<"$(inc)" && grep -q "fills-opus.csv changed while the agent ran" <<<"$(inc)"'
 
-# W: F4 dirty worktree leaves the day retryable
+# W: F4 dirty worktree is stashed, the agent runs, and the stash is restored
 new 101; closed; echo "# dirt" >> "$T/repo/cron/lib.sh"; rc=$(imp)
-chk "W: dirty worktree -> skipped, claude not run, NO .done, incident logged" '[ "$rc" = 0 ] && ! invoked && [ ! -e "$IMP/$DAY.done" ] && grep -q "dirty worktree" <<<"$(inc)"'
-git -C "$T/repo" checkout -q -- cron/lib.sh; rc=$(imp)
-chk "W2: next slot after the tree is clean -> runs and writes .done (positive control)" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ]'
+chk "W: dirty worktree -> stashed, claude still runs, .done written, incident logged" '[ "$rc" = 0 ] && invoked && [ -e "$IMP/$DAY.done" ] && grep -q "dirty worktree stashed" <<<"$(inc)"'
+chk "W1b: stash was popped (working tree dirty again)" '[ -n "$(git -C "$T/repo" status --porcelain --untracked-files=no)" ]'
+git -C "$T/repo" checkout -q -- cron/lib.sh; : > "$FAKE_CLAUDE_LOG"; rc=$(imp)
+chk "W2: .done still blocks a repeat (the duplicate-work case)" '! invoked'
 : > "$FAKE_CLAUDE_LOG"; rc=$(imp)
 chk "W3: .done still blocks a repeat (the duplicate-work case)" '! invoked'
 
