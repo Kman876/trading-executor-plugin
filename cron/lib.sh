@@ -13,6 +13,8 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 # cron has no login shell: put TE_MODEL=... in $TE_HOME/env to switch decider+operator. An env var already set wins over the file.
 [ -z "${TE_MODEL:-}" ] && [ -r "$TE_HOME/env" ] && . "$TE_HOME/env"
 MODEL="${TE_MODEL:-claude-fable-5-2}"; export TE_MODEL="$MODEL"   # exported so opus_trader.py in the runner uses the same one
+# measured live spread: median 0.9 pips from 10021 London-window quote-log samples (Dukascopy raw 0.5 + 0.4 markup)
+export TE_MARKUP_PIPS="${TE_MARKUP_PIPS:-0.4}"
 CRON_DIR="$TE_HOME/cron"; DIGESTS="$TE_HOME/digests"; ALERTS="$CRON_DIR/ALERTS.txt"
 TODAY="$(date +%F)"
 mkdir -p "$CRON_DIR" "$DIGESTS"
