@@ -23,6 +23,7 @@ mkdir -p "$CRON_DIR"; echo "$UNTIL" > "$CRON_DIR/EXPIRES"
 job() { echo "$1 /bin/bash $DIR/$2 >>$CRON_DIR/cron.log 2>&1 $TAG"; }
 {
   [ -n "$current" ] && printf '%s\n' "$current"
+  job "0 1 * * 1-5"      te-canary.sh      # 01:00 canary: check ssh/wan/tunnel 30 min before prep, retry each layer, alert on failure
   job "30 1 * * 1-5"     te-prep.sh        # pre-flight an hour before the session: Wolf down, MT5 up, preflight + status; alerts on failure, never starts the runner
   job "45 1 * * 1-5"     te-prep.sh        # second pre-trade check 15 min before the session (idempotent; exits if a runner is up)
   job "0 2 * * 1-5"      te-session.sh
