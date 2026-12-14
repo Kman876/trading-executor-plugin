@@ -24,6 +24,7 @@ if str(PY_PATH) not in sys.path:
     sys.path.insert(0, str(PY_PATH))
 
 import pandas as pd
+import dukas
 import intraday
 
 DAY_STR = sys.argv[1] if len(sys.argv) > 1 else None
@@ -47,6 +48,7 @@ if OUT_FILE.exists():
 
 # load Dukascopy bars
 pair = "USDJPY"
+dukas.download([(pair, DAY, "BID")])   # no-op when cached
 bars_all, src = intraday.load_5m(pair)
 if bars_all.empty:
     print(f"no Dukascopy bars available"); sys.exit(1)
@@ -54,6 +56,9 @@ if bars_all.empty:
 day_bars = bars_all[bars_all.index.date <= DAY]
 if len(day_bars) < 300:
     print(f"only {len(day_bars)} bars up to {DAY}, need >= 300"); sys.exit(1)
+# never replay an older day's bars under this day's label: the record feeds the trader's memory graph
+if day_bars.index[-1].date() != DAY:
+    print(f"no bars for {DAY} yet (cache ends {day_bars.index[-1]})"); sys.exit(1)
 
 # find the session windows
 strat = config.load_strategy()
