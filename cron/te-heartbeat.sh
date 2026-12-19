@@ -10,10 +10,11 @@
 # "reachable again" alert follows. 2026-10-27 showed the cause of the 02:50-03:15 timeouts is unknown (the PS4 had not rebooted and logged no SSD/kernel errors),
 # so this file is the evidence for that question. TE_HB_PROBE=<executable> replaces the real probe (tests only).
 . "$(dirname "$0")/lib.sh"
+[ -f "${TE_CONFIG:-$HOME/.trading-executor/config.env}" ] && . "${TE_CONFIG:-$HOME/.trading-executor/config.env}"
 expired && exit 0
 sleep "${TE_HB_DELAY:-20}"            # cron fires on the 5-minute boundary where the runner steps/orders (:03): probe the PS4 20 s later, never beside an order
 HB="$CRON_DIR/heartbeat.log"; FAILS="$CRON_DIR/heartbeat.fails"; FLAG="$CRON_DIR/heartbeat.down-since"
-HOST="${PS4_HOST:-REDACTED_TAILNET_IP}"
+HOST="${PS4_HOST:-${TE_TAILNET_IP:?set TE_TAILNET_IP in ~/.trading-executor/config.env}}"
 
 remote_info() (
   DRY_RUN=0; . "$WOLF/lib.sh"

@@ -39,6 +39,10 @@ bridge_port: 18812          # optional
 `te.py` = `~/trading-researcher/.venv/bin/python scripts/te.py` (numpy/pandas live in that venv).
 Subcommands: `freeze status run [--orders] stop resume report [--show-pnl] replay`. Exit codes: 0 ok, 1 fail, 2 bridge unreachable, 3 refused.
 
+## Network config
+
+Copy `config.example.env` to `~/.trading-executor/config.env` and fill in your own addresses.
+
 ## Wolf and MT5 take turns
 The PS4 has 3.9 GB RAM. The wolf plugin's `wolf-up` stops `te-mt5` first, `wolf-down` brings it back. The bridge is unreachable while Wolf is up. The unit stops in about 3 s (`ExecStop=wineserver -k`).
 
@@ -48,7 +52,7 @@ The PS4 has 3.9 GB RAM. The wolf plugin's `wolf-up` stops `te-mt5` first, `wolf-
 
 ## Install as a Claude Code plugin
 ```
-claude plugin marketplace add $HOME/trading-executor-plugin
+claude plugin marketplace add ~/trading-executor-plugin
 claude plugin install trading-executor@trading-executor
 ```
 Skills: `te-status`, `te-start`, `te-stop`, `te-report`.

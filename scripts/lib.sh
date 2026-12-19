@@ -1,6 +1,7 @@
 #!/bin/bash
 # Shared helpers (same conventions as ~/wolf-plugin/scripts/lib.sh). DRY_RUN=1 prints instead of running on the PS4.
-PS4_HOST=${PS4_HOST:-REDACTED_TAILNET_IP}
+[ -f "${TE_CONFIG:-$HOME/.trading-executor/config.env}" ] && . "${TE_CONFIG:-$HOME/.trading-executor/config.env}"
+PS4_HOST=${PS4_HOST:-${TE_TAILNET_IP:?set TE_TAILNET_IP in ~/.trading-executor/config.env}}
 PS4_USER=${PS4_USER:-user}
 K="-i $HOME/.ssh/ps4_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10"
 PW=$(grep -i -m1 pass "$HOME/.ps4-linux-login" 2>/dev/null | sed 's/.*[: ]//')

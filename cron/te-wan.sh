@@ -7,8 +7,9 @@
 # The PS4 route is deliberately NOT persisted: a reboot returns it to the router's DHCP default, which is right once the ISP is back.
 # TE_WAN_ROUTER_OK=0|1 forces the router probe result (tests only). TE_WAN_APPLY=0 decides but changes nothing (tests only).
 . "$(dirname "$0")/lib.sh"
-LAN_IP="${TE_WAN_LAN_IP:-REDACTED_LAN_IP_1}"      # this laptop on the home LAN
-ROUTER="${TE_WAN_ROUTER:-REDACTED_LAN_GW}"
+[ -f "${TE_CONFIG:-$HOME/.trading-executor/config.env}" ] && . "${TE_CONFIG:-$HOME/.trading-executor/config.env}"
+LAN_IP="${TE_WAN_LAN_IP:-${TE_LAN_IP_1:?set TE_LAN_IP_1 in ~/.trading-executor/config.env}}"      # this laptop on the home LAN
+ROUTER="${TE_WAN_ROUTER:-${TE_LAN_GW:?set TE_LAN_GW in ~/.trading-executor/config.env}}"
 PROBE="${TE_WAN_PROBE_IP:-1.1.1.1}"
 APPLY="${TE_WAN_APPLY:-1}"
 ps4() { (DRY_RUN=0; . "$WOLF/lib.sh"; P); }
@@ -30,10 +31,10 @@ nat_up() {
   local up; up="$(ip route get 1.1.1.1 2>/dev/null | awk '{print $5; exit}')"
   [ -n "$up" ] && [ "$up" != "wlp0s20f3" ] || { echo "no uplink other than the home LAN"; return 1; }
   sudo -n sysctl -qw net.ipv4.ip_forward=1 || return 1
-  sudo -n iptables -t nat -C POSTROUTING -s REDACTED_LAN_NET/24 -o "$up" -j MASQUERADE 2>/dev/null \
-    || sudo -n iptables -t nat -A POSTROUTING -s REDACTED_LAN_NET/24 -o "$up" -j MASQUERADE || return 1
-  sudo -n iptables -C FORWARD -i wlp0s20f3 -o "$up" -s REDACTED_LAN_NET/24 -j ACCEPT 2>/dev/null \
-    || sudo -n iptables -I FORWARD 1 -i wlp0s20f3 -o "$up" -s REDACTED_LAN_NET/24 -j ACCEPT || return 1
+  sudo -n iptables -t nat -C POSTROUTING -s $TE_LAN_NET/24 -o "$up" -j MASQUERADE 2>/dev/null \
+    || sudo -n iptables -t nat -A POSTROUTING -s $TE_LAN_NET/24 -o "$up" -j MASQUERADE || return 1
+  sudo -n iptables -C FORWARD -i wlp0s20f3 -o "$up" -s $TE_LAN_NET/24 -j ACCEPT 2>/dev/null \
+    || sudo -n iptables -I FORWARD 1 -i wlp0s20f3 -o "$up" -s $TE_LAN_NET/24 -j ACCEPT || return 1
   sudo -n iptables -C FORWARD -i "$up" -o wlp0s20f3 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
     || sudo -n iptables -I FORWARD 2 -i "$up" -o wlp0s20f3 -m state --state RELATED,ESTABLISHED -j ACCEPT || return 1
 }

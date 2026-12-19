@@ -306,7 +306,7 @@ chk "heartbeat: a stale failure count (older than 12 min, e.g. across the overni
 HB="$T/hbbin"; mkdir -p "$HB"
 cat > "$HB/tailscale" <<'SHEOF'
 #!/bin/bash
-[ "${FAKE_TS:-ok}" = ok ] && echo "pong from ps4 (REDACTED_TAILNET_IP) via REDACTED_LAN_IP_2:41641 in 4ms" && exit 0
+[ "${FAKE_TS:-ok}" = ok ] && echo "pong from ps4 (192.0.2.1) via 192.0.2.5:41641 in 4ms" && exit 0
 echo "no reply"; exit 1
 SHEOF
 cat > "$HB/ssh" <<'SHEOF'
