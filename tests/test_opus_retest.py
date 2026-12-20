@@ -145,12 +145,20 @@ reset(); d = ot.OpusDecider(ask=ask(BUY), chart=False)
 d.entry(rows([]), Q(), S_TS + BAR, INFO)
 check("no mode key still means retest: armed, no immediate signal", config.ARMED.exists() and json.loads(config.ARMED.read_text())["side"] == 1)
 
-# --- top-down prompt (2026-11-03): bullish only, 'displacement' is the breakout mode
+# --- top-down prompt (2026-11-03): two-way, 'displacement' is the breakout mode
 SELL = 'analysis\n' + json.dumps(dict(action="SELL", level=157.90, stop=157.96, tp=157.70, reason="bearish"))
 reset(); d = ot.OpusDecider(ask=ask(SELL), chart=False)
 out = d.entry(rows([]), dict(bid=157.838, ask=157.852, time=S_TS + BAR), S_TS + BAR, INFO)
 last = json.loads(config.DECISIONS.read_text().splitlines()[-1])
-check("unlocked + SELL answer: ignored (bullish setups only), nothing armed, long_only_veto logged", out is None and not config.ARMED.exists() and last["kind"] == "long_only_veto", str(last))
+check("unlocked + SELL answer, two-way: kept, armed short, no veto", out is None and config.ARMED.exists() and json.loads(config.ARMED.read_text())["side"] == -1 and last["kind"] != "long_only_veto", str(last))
+ot.LONG_ONLY = True
+try:
+    reset(); d = ot.OpusDecider(ask=ask(SELL), chart=False)
+    out = d.entry(rows([]), dict(bid=157.838, ask=157.852, time=S_TS + BAR), S_TS + BAR, INFO)
+    last = json.loads(config.DECISIONS.read_text().splitlines()[-1])
+    check("LONG_ONLY=True still ignores SELL and logs long_only_veto", out is None and not config.ARMED.exists() and last["kind"] == "long_only_veto", str(last))
+finally:
+    ot.LONG_ONLY = False
 reset(); d = ot.OpusDecider(ask=ask(BRK().replace('"breakout"', '"displacement"')), chart=False)
 out = d.entry(rows([]), Q(), S_TS + BAR, INFO)
 check("mode 'displacement' is accepted as the breakout mode", out is not None and out.side == 1)

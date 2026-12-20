@@ -31,7 +31,7 @@ RETEST_ATR = 0.25               # "retest" = a bar trades to within this many M5
 SHALLOW_PCT = 0.5               # shallow retest: pullback covers at least this fraction of the displacement move
 CHASE_ATR = 2.0                 # cancel a confirmed retest if the fill is more than this many arm-time M5 ATR past the level (fills: winners <= 0.93, chases 11-19/11-24 ~3)
 SHALLOW_MIN_BARS = 2           # need at least this many bars after arm before a shallow retest counts (displacement must extend first)
-LONG_ONLY = True               # user 2026-11-03: both setups are bullish; with no z-fade lock a SELL answer is ignored
+LONG_ONLY = False              # two-way (2026-12-19): setups A and B apply bullish and bearish; True would ignore SELL answers when there is no z-fade lock (was True from 2026-11-03)
 CONFIRM_RR = 2.5                # tp is pushed out to at least this multiple of the stop so the engine's R:R floor still passes at the fill
 FLAT_ACTIONS, POS_ACTIONS = ("BUY", "SELL", "WAIT"), ("HOLD", "CLOSE")
 
@@ -261,13 +261,13 @@ def build_prompt(bars: pd.DataFrame, quote: dict, now: pd.Timestamp, pos: dict |
         lock = ("TOP-DOWN, STEP BY STEP, in this order; write each step as its own short line of your analysis before the JSON.\n"
                 "STEP 1, H1 BIAS: read the H1 candles first (with the previous-day and Asia levels) and write 'H1 BIAS: BULLISH', 'BEARISH' or 'NEUTRAL' plus a few words why. "
                 "The bias changes only when an H1 candle CLOSES through the level that invalidated it; M5 and M15 noise never flips it, and your earlier calls today are listed below. "
-                "I trade bullish setups only: BEARISH or NEUTRAL means 'No valid setup' (answer WAIT).\n"
+                "I trade both directions: BULLISH looks for longs, BEARISH looks for shorts, NEUTRAL means 'No valid setup' (answer WAIT).\n"
                 "STEP 2, M15 STRUCTURE: with that bias, name the key level, range high or zone on M15 that matters right now.\n"
-                "STEP 3, M5 SETUP: only now look at M5 for the trigger. Exactly two bullish setups exist:\n"
-                "(A) RETEST + REJECTION (preferred, higher probability): price breaks a key level or range high, comes back to retest the broken level, and shows clear rejection "
-                "(a strong bullish candle that fails to close back below the level). Only then is it a valid long. Answer BUY with \"mode\":\"retest\" and level = the broken level; the executor itself waits for the retest and the rejection close.\n"
-                "(B) STRONG DISPLACEMENT / BREAK OF STRUCTURE (for the obvious runners, no retest needed): price makes a clear low or consolidates, then prints strong consecutive bullish candles that break the previous structure "
-                "or range high with force, and CLOSES and HOLDS above the broken level. Preferably during or just after the London open. Answer BUY with \"mode\":\"breakout\" (the displacement setup) and level = the broken level.\n"
+                "STEP 3, M5 SETUP: only now look at M5 for the trigger. Exactly two setups exist, each applies both ways (bullish mirror for longs, bearish mirror for shorts):\n"
+                "(A) RETEST + REJECTION (preferred, higher probability): price breaks a key level or range high (bearish mirror: range low), comes back to retest the broken level, and shows clear rejection "
+                "(bullish: a strong bullish candle that fails to close back below the level; bearish: a strong bearish candle that fails to close back above it). Only then is it a valid trade. Answer BUY (bullish) or SELL (bearish) with \"mode\":\"retest\" and level = the broken level; the executor itself waits for the retest and the rejection close.\n"
+                "(B) STRONG DISPLACEMENT / BREAK OF STRUCTURE (for the obvious runners, no retest needed): price makes a clear low or consolidates, then prints strong consecutive candles in the trade direction (bearish mirror: a clear high or consolidation, then strong consecutive bearish candles) that break the previous structure "
+                "or range high/low with force, and CLOSES and HOLDS beyond the broken level. Preferably during or just after the London open. Answer BUY or SELL with \"mode\":\"breakout\" (the displacement setup) and level = the broken level.\n"
                 "STEP 4, INVALIDATION: the level where the idea is wrong; it is your stop (beyond the broken level or the displacement low). tp = the next untouched pool or a measured move.\n"
                 "Be strict: call a setup only if it is clean. A sweep of a pool is NOT required, a clean break of a key level or range high is enough. If neither (A) nor (B) is clean right now, write 'No valid setup' and answer WAIT. "
                 "Your analysis must state, in order: H1 BIAS, whether a valid setup exists, which type (Retest or Displacement), the entry idea, and the invalidation.\n")
