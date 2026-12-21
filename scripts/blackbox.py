@@ -167,7 +167,7 @@ class Box:
             late = (ts.minute % 5) * 60 + ts.second
             if e.get("kind") == "step" and late > LATE_FLAG_S and late < 270:
                 self.flag("slowstep", f"step {e.get('status')} fired {late}s after its 5-min bar (normal ~3s): runner or bridge is slow", late_s=late)
-            if e.get("kind") in ("error", "flatten", "entered", "start", "opus_armed", "skipped_cap") or e.get("status") in ("entered", "in_position"):
+            if e.get("kind") in ("error", "flatten", "entered", "exited", "start", "opus_armed", "skipped_cap") or e.get("status") in ("entered", "in_position"):
                 self.write(kind="event", ev=e)
             if e.get("kind") == "error":
                 self.flag("runner_error", str(e.get("error"))[:200])

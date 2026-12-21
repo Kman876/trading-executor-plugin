@@ -21,6 +21,15 @@ def test_flags_and_report():
     rep = (pathlib.Path(d) / "blackbox/REPORT-2099-01-01.md").read_text()
     assert "First thing that went wrong" in rep and "slow step: 80s" in rep
 
+def test_exit_reaches_blackbox():
+    box = bb.Box("2099-01-02")
+    box.events.off = 0
+    (pathlib.Path(d) / "events.jsonl").write_text(json.dumps({"ts": "2099-01-02T11:35:25Z", "kind": "exited", "side": -1, "entry": 161.554, "price": 161.555, "why": "stop", "pips": -0.1, "R": -0.008, "exit_t": "2099-01-02 11:35:25"}) + "\n")
+    box.tick()
+    rows = [json.loads(l) for l in open(pathlib.Path(d) / "blackbox/2099-01-02.jsonl")]
+    assert any(r["kind"] == "event" and r["ev"]["kind"] == "exited" and r["ev"]["why"] == "stop" for r in rows)
+
 
 if __name__ == "__main__":
     test_flags_and_report()
+    test_exit_reaches_blackbox()

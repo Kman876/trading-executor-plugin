@@ -354,6 +354,7 @@ class Engine:
         self._excursions(p, pip)
         self.realised_pips += pips
         journal.append_fill(p, config.FILLS_OPUS, journal.FILL_FIELDS_OPUS) if self.decider is not None else journal.append_fill(p)
+        journal.event("exited", side=p["side"], entry=p["entry"], price=exit_price, why=reason, pips=round(pips, 2), R=round(p["R"], 3), exit_t=str(exit_t))    # the black box reads this; a missing line hid today's stop-out
         self.pending = None
         self._risk0, self._entry_t, self._no_risk_logged = None, None, False
         self._fire_learning(p)
