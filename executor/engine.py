@@ -39,6 +39,11 @@ def is_late_start(first_start, re_: pd.Timestamp) -> bool:
     return first_start is not None and pd.Timestamp(first_start) > re_ + BAR + MAX_LATENCY
 
 
+
+def _round(x, n):
+    return round(x, n) if x == x else None  # NaN -> null in the journal
+
+
 class Engine:
     def __init__(self, strategy: dict, broker, limits: Limits | None = None, spread_model=None, orders: bool = False,
                  dry_run_flag: bool = True, use_ledger: bool = True, decider=None):
@@ -354,7 +359,9 @@ class Engine:
         self._excursions(p, pip)
         self.realised_pips += pips
         journal.append_fill(p, config.FILLS_OPUS, journal.FILL_FIELDS_OPUS) if self.decider is not None else journal.append_fill(p)
-        journal.event("exited", side=p["side"], entry=p["entry"], price=exit_price, why=reason, pips=round(pips, 2), R=round(p["R"], 3), exit_t=str(exit_t))    # the black box reads this; a missing line hid today's stop-out
+        journal.event("exited", side=p["side"], entry=p["entry"], price=exit_price, why=reason, pips=round(pips, 2), R=round(p["R"], 3), exit_t=str(exit_t),
+                      result="win" if pips > 0 else "loss" if pips < 0 else "flat", cost_pips=round(p["cost_pips"], 3), risk_pips=p.get("risk_pips"),
+                      planned_rr=p.get("planned_rr"), mfe_R=_round(p.get("mfe_R"), 3), mae_R=_round(p.get("mae_R"), 3), volume=p.get("volume"))  # the black box reads this exit line
         self.pending = None
         self._risk0, self._entry_t, self._no_risk_logged = None, None, False
         self._fire_learning(p)
