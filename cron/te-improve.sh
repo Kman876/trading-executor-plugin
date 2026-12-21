@@ -62,6 +62,21 @@ if len(kept) < len(lines):
     open(f, "w").write("\n".join(kept) + ("\n" if kept else ""))
     print("removed backfilled row for %s" % d)
 ' "$IMP/learning-data.jsonl" "$DAY" 2>/dev/null || true
+# Black box learning input: labelled rows (skipped / trade / incomplete) for DAY and the 6 days before it -> $IMP/blackbox-learning.jsonl (rewritten each run, read-only for the grader).
+# CAVEAT: exits are paired to entries BY COUNT (first N entries get the N exits), not by order id; if an exit is lost mid-day the wrong entry is called incomplete. Incomplete rows are never outcomes.
+# A loader failure must never break the improver run: it is logged and the step is skipped.
+BBL="$("$PY" -I - "$(dirname "$(readlink -f "$0")")/../scripts" "$DAY" "$IMP/blackbox-learning.jsonl" 2>&1 <<'PYBB'
+import sys, json, datetime, collections, os
+sys.path.insert(0, sys.argv[1]); import blackbox_learn as b
+d = datetime.date.fromisoformat(sys.argv[2])
+rows, cnt = b.load_all([(d - datetime.timedelta(days=i)).isoformat() for i in range(6, -1, -1)])
+tmp = sys.argv[3] + ".tmp"
+with open(tmp, "w") as f: f.write("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+os.replace(tmp, sys.argv[3])
+c = collections.Counter(r["label"] for r in rows)
+print("blackbox rows loaded=%d skipped=%d trade=%d incomplete=%d dropped=%s (exits paired to entries by count, not id)" % (len(rows), c["skipped"], c["trade"], c["incomplete"], dict(cnt)))
+PYBB
+)" && log "$BBL" || { inc "blackbox loader failed (improver continues without it): $(printf '%s' "$BBL" | tail -1 | cut -c1-200)"; }
 LB=$(stat -c %s "$IMP/learnings.md" 2>/dev/null || echo 0)   # learnings.md survives the branch discard: only text appended after this point counts
 # R10: the agent has Bash+Write and owns the same uid as fills-opus.csv, so the file the grader checks claims against is writable by the graded agent.
 # Everything graded is therefore SNAPSHOTTED here, before the agent exists, into a 0700 dir the prompt never names, and graded from the snapshot only. At the end the live file is
