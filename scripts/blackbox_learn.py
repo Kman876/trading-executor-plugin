@@ -1,16 +1,24 @@
 """Learner input from the black box: blackbox/<date>.jsonl -> labelled rows, after a data-quality filter.
   skipped signals (skip*, missed_signal, would_enter, order_rejected) -> label "skipped" + reason
-  exited -> label "trade" with R; entered with no exit -> "incomplete" (unlabelled, never an outcome)
+  exited -> label "trade" with R; entered with no exit -> exit taken from fills-opus.csv (source csv), else "incomplete" (never an outcome)
 Filter drops: stop-outs with |pips| < cost_pips (cost noise), duplicate events, incomplete trades. Every drop logged to blackbox/FILTER-<day>.log.
 Usage: blackbox_learn.py [day ...]   (default: all days). Read-only except the FILTER log."""
-import json, os, sys, collections
+import csv, json, os, sys, collections
 from pathlib import Path
 
 HOME = Path(os.environ.get("TE_HOME", Path.home() / ".trading-executor"))
 SKIP = ("skip", "missed_signal", "would_enter", "order_rejected")
 REASON = ("reason", "why", "error", "spread_pips", "max", "cap")
 
-def load_day(day, bbdir=None):
+def csv_exit(day, entry_t, fills=None):
+    """Closed trade row from fills-opus.csv matched by day + entry time, or None."""
+    p = Path(fills) if fills else HOME / "fills-opus.csv"
+    for r in (csv.DictReader(open(p)) if p.exists() else []):
+        if r.get("day") == day and r.get("entry_t") == entry_t and r.get("exit_t") and r.get("R") not in (None, "", "nan"):
+            return r
+    return None
+
+def load_day(day, bbdir=None, fills=None):
     """Return (rows, counts). rows = list of dicts {day, label, kind, ts, reason, ev}; label in skipped|trade|incomplete."""
     bb = Path(bbdir) if bbdir else HOME / "blackbox"
     rows, cnt, log, seen, entered, exited = [], collections.Counter(), [], set(), [], []
@@ -36,18 +44,23 @@ def load_day(day, bbdir=None):
             rows.append(dict(day=day, label="trade", kind=k, ts=ev.get("ts"), reason=ev.get("why"), R=ev.get("R"), ev=ev))
     # pair by entry order: the first len(exited) entries have an exit; the rest are open/lost (incomplete)
     for ev in entered[len(exited):]:
+        c = csv_exit(day, ev.get("entry_t"), fills)
+        if c:  # no exited event: take the exit from the fills csv
+            x = dict(ts=c["exit_t"], kind="exited", why=c["reason"], exit=float(c["exit"]), R=float(c["R"]), pips=float(c["pips"]), source="csv")
+            rows.append(dict(day=day, label="trade", kind="exited", ts=x["ts"], reason=x["why"], R=x["R"], source="csv", ev=x))
+            continue
         drop("incomplete_no_exit", ev)
         rows.append(dict(day=day, label="incomplete", kind="entered", ts=ev.get("ts"), reason="no exit", ev=ev))
     if log and p.exists():
         with open(bb / f"FILTER-{day}.log", "w") as f: f.write("\n".join(log) + "\n")
     return rows, cnt
 
-def load_all(days=None, bbdir=None):
+def load_all(days=None, bbdir=None, fills=None):
     bb = Path(bbdir) if bbdir else HOME / "blackbox"
     days = days or sorted(p.stem for p in bb.glob("????-??-??.jsonl"))
     rows, cnt = [], collections.Counter()
     for d in days:
-        r, c = load_day(d, bb); rows += r; cnt.update(c)
+        r, c = load_day(d, bb, fills); rows += r; cnt.update(c)
     return rows, cnt
 
 if __name__ == "__main__":

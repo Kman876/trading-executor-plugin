@@ -16,5 +16,14 @@ assert lab.count("trade") == 1 and lab.count("skipped") == 2 and lab.count("inco
 assert dict(cnt) == {"duplicate": 1, "stopout_below_cost": 1, "incomplete_no_exit": 1}, cnt
 assert all(r["reason"] for r in rows if r["label"] == "skipped")
 assert len((d / "FILTER-2099-01-01.log").read_text().splitlines()) == 3
+# csv fallback: entered with no exited event takes exit from fills csv; no csv row -> incomplete
+d2 = pathlib.Path(tempfile.mkdtemp()); f = d2 / "fills.csv"
+f.write_text("day,entry_t,exit_t,exit,reason,pips,R\n2026-12-09,2026-12-09 10:25:03,2026-12-09 13:01:57,161.153,stop,-12.9,-1.015748031496137\n2026-12-14,2026-12-14 11:00:03,2026-12-14 12:22:40,161.875,stop,-9.7,-1.0\n")
+for day, et, R in (("2026-12-09", "2026-12-09 10:25:03", -1.0157), ("2026-12-14", "2026-12-14 11:00:03", -1.0)):
+    (d2 / f"{day}.jsonl").write_text(ev(ts=et, kind="entered", side=1, entry=1.0, entry_t=et))
+    rows, _ = bl.load_day(day, d2, f)
+    assert [r["label"] for r in rows] == ["trade"] and rows[0]["source"] == "csv" and abs(rows[0]["R"] - R) < 1e-3 and rows[0]["R"] < 0, rows
+(d2 / "2026-12-15.jsonl").write_text(ev(ts="x", kind="entered", side=1, entry=1.0, entry_t="2026-12-15 09:00:00"))
+assert [r["label"] for r in bl.load_day("2026-12-15", d2, f)[0]] == ["incomplete"]
 rows, cnt = bl.load_all(bbdir=bl.HOME / "blackbox")   # real files, read-only (writes only FILTER-*.log)
 print("real:", len(rows), dict(cnt)); print("OK")
